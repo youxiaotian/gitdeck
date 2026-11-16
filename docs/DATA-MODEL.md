@@ -114,6 +114,24 @@ data/repositories.json
 
 仓库排序接口只更新对应工作区内仓库的 `orders[workspaceId]`，不重排顶层 `repositories` 数组；显示顺序由前端按当前工作区排序。
 
+## 目录选择器常用目录
+
+`data/favorite-directories.json` 是独立的用户数据，**不参与 `repositories.json` 的版本迁移**：常用目录只是浏览入口，与工作区/仓库模型无关。
+
+```json
+{
+  "version": 1,
+  "favorites": ["<repo>/example-source", "<repo>/example-work"]
+}
+```
+
+示例路径用 `<repo>/...` 占位；实际值由用户自己添加，是他机器上任意存在的目录绝对路径。
+
+- 由 `src/favorite-directories.js` 单独读写，同样走「进程内 Promise 队列 + 临时文件 + 原子重命名」，读-改-写整体串行，避免连点互相覆盖。
+- 添加时 `path.resolve()` 规范化并 `stat()` 确认是已存在目录；大小写与尾部分隔符不同的同一路径视为重复，重复添加幂等；上限 30 个。
+- 读取时兼容字符串数组等旧/脏格式，坏 JSON 按空列表处理，不让目录选择器打不开；失效目录保留并标记 `exists: false`，用户仍可移除。
+- 测试用 `GITDECK_DATA_DIR` 把该文件指到 `<repo>/.workbuddy/scratch/`，不触碰真实用户数据。
+
 ## 单仓库动作锁
 
 `acquireRepositoryLock(repositoryId)` 会串行化同一仓库的修改操作，不同仓库可以并行。
@@ -157,4 +175,4 @@ data/repositories.json
 
 ## 敏感信息
 
-仓库路径可能包含本机用户名或项目名称。不要把 `data/repositories.json` 上传到远程服务。GitDeck 当前没有云同步。
+仓库路径与常用目录都可能包含本机用户名或项目名称。不要把 `data/repositories.json` 或 `data/favorite-directories.json` 上传到远程服务。GitDeck 当前没有云同步。

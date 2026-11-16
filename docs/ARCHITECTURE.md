@@ -10,6 +10,7 @@ GitDeck 是一个单进程 Node.js 应用，同时提供静态页面和本地 JS
 Node HTTP 服务（server.js）
   ├─ 静态文件：public/
   ├─ 工作区/仓库元数据：data/repositories.json
+  ├─ 目录选择器常用目录：data/favorite-directories.json
   ├─ Git 子进程：git -C <仓库> ...
   └─ 已注册仓库内的文件读写
         ↓

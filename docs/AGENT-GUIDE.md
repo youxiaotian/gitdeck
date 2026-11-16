@@ -132,7 +132,7 @@ node tools/check-docs.js
 - 临时仓库建在 `<repo>/.workbuddy/scratch/`，不访问 `<repo>` 之外的业务仓库；
 - 用 `node tools/clean-scratch.js --new <prefix>` 创建，验证后用 `node tools/clean-scratch.js` 清理；
 - 操作后用 Git 检查真实状态；
-- 清理测试元数据和临时目录，不动 `data/repositories.json`。
+- 清理测试元数据和临时目录，不动 `data/repositories.json` 和 `data/favorite-directories.json`。
 
 UI 交互验证：
 
@@ -160,7 +160,7 @@ UI 交互验证：
 - 删除工作目录内任意指定目标用 `--path <repo 相对路径>`（可重复）。绝对路径、`..` 越界、符号链接与受保护目标一律拒绝；工作目录之外的删除不走本工具。
 - 清理命令要单独执行，不与 `&&` / `;` / `|` 拼成复合命令，否则命令白名单要求所有子命令命中，会重新触发审批。
 - 不使用 `rm -rf`、通配符批量删除或 `Remove-Item -Recurse` 清理临时产物。
-- 绝不清理用户工作区、业务仓库、`data/repositories.json`、`data/server.log` 或 `.workbuddy/memory/`。
+- 绝不清理用户工作区、业务仓库、`data/repositories.json`、`data/favorite-directories.json`、`data/server.log` 或 `.workbuddy/memory/`。
 - Windows 文件占用可能让测试留下空目录，跑一次清理脚本即可收尾，无需手工递归删除。
 - 权限边界与三层配置见根 `AGENTS.md` 的「权限边界（已实证）」表。
 

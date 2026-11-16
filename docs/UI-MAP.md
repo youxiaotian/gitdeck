@@ -52,6 +52,8 @@
 | 主弹窗 | `#modalBackdrop`、`#modalPanel` |
 | 错误日志弹窗 | `#logButton`、`#modalPanel.modal-wide`、`.log-entry`（`details`/`summary` 展开错误全文）、`pre.log-detail`、`pre.log-server`、`[data-modal-action="log-refresh"]`；走 `GET /api/logs`，关闭弹窗会让在途请求失效 |
 | 目录选择器 | `#directoryPickerBackdrop`、`.directory-selection-bar`、`input[data-directory-check]`、`#directoryPrimaryButton` |
+| 目录选择器常用目录 | `#directoryFavoriteAdd`（`data-directory-action="favorite-add"`）、`#directoryFavoriteList`、`.directory-favorite` / `.directory-favorite-open`（`data-directory-action="open"`）/ `.directory-favorite-remove`（`data-directory-action="favorite-remove"`）、`.directory-favorites-empty`（含 `.is-error` 旧后端提示） |
+| 常用目录移除确认层 | `#directoryConfirmBackdrop`（`role="alertdialog"`）、`#directoryConfirmMessage`（含 `code` 完整路径）、`.directory-confirm-note`、`[data-directory-action="favorite-remove-cancel\|favorite-remove-confirm"]` |
 | 扫描结果选择条 | `.scan-selection-bar`、`#scanSelectionSummary`、`[data-modal-action="scan-select-all\|scan-invert-selection"]`、`input[name="scan-repository"]` |
 | 右键菜单 | `#contextMenu`、`.context-menu-wide`、`button[data-menu-action]`、`.context-menu button.primary`、`button[disabled]` |
 | .sln 解决方案模式 | `#solutionFilterToggle`、`#solutionToolbar`、`#solutionSearchInput`、`[data-solution-scope]`、`[data-solution-rescan]`、`[data-solution-select]`、`[data-solution-key]`、`[data-solution-clear-filters]`、`.solution-row` |
@@ -60,6 +62,10 @@
 | 提示 | `#toastRegion`、`.toast.has-detail`（多行错误详情：保留换行、可滚动、停留 20 秒；`.toast-region:has(.toast.has-detail)` 加宽到 560px） |
 
 目录选择器列表滚动期间保持轻量：`hideContextMenu()` 在菜单已隐藏时不再写 `hidden` 属性，`window` 的滚动监听使用 `passive`；已移除自动刷新定时器，滚动期间不会有后台整页 `render()`；样式上 `.directory-list` 使用 `contain: layout paint` 与 `overscroll-behavior: contain`，`.directory-backdrop` 不使用全屏 `backdrop-filter`。
+
+目录选择器地址栏右侧是「添加为常用目录」：把 `state.directoryCurrentPath` 发给 `POST /api/directories/favorites`，成功后 `applyDirectoryFavorites()` **只重写 `#directoryFavoriteList`** 并同步按钮态，不重建目录列表 DOM（多选勾选、滚动位置都不受影响）。当前目录已在列表中时按钮显示「已在常用目录」并禁用；每个条目的 × 走 `DELETE`。没有常用目录时显示空态引导；`listing.favorites` 缺失说明后端仍是旧版本，会显示「请重新运行 start.cmd」并禁用添加，绝不伪装成「还没有常用目录」。增删请求用 `state.directoryRequest` 防止迟到响应回填到已切换/关闭的选择器，用 `directoryFavoriteBusy` 防连点；不注册任何后台刷新。
+
+移除常用目录**必须二次确认**：点 `.directory-favorite-remove` 只调 `requestRemoveDirectoryFavorite()` 打开 `#directoryConfirmBackdrop`，把目标名称与完整路径写进 `#directoryConfirmMessage`，不发任何请求；`state.directoryFavoriteRemovePath` 暂存路径，只有点「确认移除」才调 `removeDirectoryFavorite(pendingPath)` 发 `DELETE`。「取消」、点确认层外侧暗区、按 Esc 都只 `closeDirectoryFavoriteConfirm()`，目录选择器保持打开；`closeDirectoryPicker()` 会顺带清理确认层。确认层是 `#directoryPickerBackdrop` 内独立的一层（`.directory-confirm-backdrop`，`position: absolute` 覆盖整个选择器），**不复用 `#modalBackdrop`**：目录选择器常从「添加仓库」弹窗叠上来，覆盖全局弹窗会冲掉底下的 `#addRepositoryPath` 表单。默认焦点落在「取消」，连按 Enter 也不会误删；确认层已打开、目标不存在或 `favorites` 缺失时不重复弹出。
 
 「添加仓库」场景（`openDirectoryPicker(..., { multiple: true })`）启用多选：目录行结构是 `.directory-row` 容器 + 独立复选框 `label.directory-check` + `.directory-row-open` 进入按钮（按钮内不能嵌套交互元素）。只有 `isRepository` 的行可勾选；选择集 `state.directorySelected` 是 `Set`，翻页/进入子目录不清空，`renderDirectoryPicker()` 回填 `checked`，勾选与计数更新走 `updateDirectorySelectionUI()` 的增量写入，不重建 `.directory-list`。`data-directory-action` 新增 `select-all` / `select-current` / `clear-selection` / `add-selected`；扫描目录场景不带 `multiple`，仍是单选并回填路径输入框。
 
@@ -99,7 +105,7 @@
 
 - `modalType`、`modalAction`
 - `scanResults`、`scanRoot`
-- 目录选择器字段
+- 目录选择器字段；`directoryFavoriteBusy` 只在用户点击添加/移除期间为 `true`，`directoryFavoriteRemovePath` 只在移除确认层打开期间非空
 - `menuRepositoryId`
 - `menuContext`：`{ type: "repo" | "ref", ... }`，决定右键菜单动作分发
 - `historyRefDraft`、`commitPatchRequest`
@@ -251,10 +257,10 @@ render()
 
 ## 交互安全
 
-- 按 Escape 关闭弹窗。
+- 按 Escape 关闭弹窗；移除常用目录的确认层优先于目录选择器，先收确认层而不是关掉整个选择器。
 - 主弹窗关闭时同时关闭嵌套目录选择器。
 - 编辑器有未保存内容时阻止或确认切换。
-- 破坏性操作使用危险样式和明确确认文案。
+- 破坏性操作使用危险样式和明确确认文案；移除常用目录必须确认后才发 `DELETE`，取消 / Esc / 点外侧均不删除。
 - Toast 只显示短消息，详细 Git 输出以接口结果为准。
 
 ## 状态颜色

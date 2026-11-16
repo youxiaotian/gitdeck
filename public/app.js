@@ -79,6 +79,10 @@
     directoryListing: null,
     directoryRequest: 0,
     directoryLoading: false,
+    // 常用目录增删请求进行中：避免连点重复提交；不注册任何后台轮询。
+    directoryFavoriteBusy: false,
+    // 待确认移除的常用目录路径：点 × 只打开确认层，确认后才发删除请求。
+    directoryFavoriteRemovePath: "",
     // 多选只在「添加仓库」的目录选择器里启用；Set 存选中路径，跨目录保留。
     directoryMultiple: false,
     directorySelected: new Set(),
@@ -169,6 +173,8 @@
     modalBody: document.getElementById("modalBody"),
     modalFooter: document.getElementById("modalFooter"),
     directoryPickerBackdrop: document.getElementById("directoryPickerBackdrop"),
+    directoryConfirmBackdrop: document.getElementById("directoryConfirmBackdrop"),
+    directoryConfirmMessage: document.getElementById("directoryConfirmMessage"),
     directoryPickerTitle: document.getElementById("directoryPickerTitle"),
     directoryPickerBody: document.getElementById("directoryPickerBody"),
     directoryPickerFooter: document.getElementById("directoryPickerFooter"),
@@ -467,6 +473,11 @@
       }
     });
     elements.directoryPickerBackdrop.addEventListener("click", (event) => {
+      // 确认层盖住目录选择器时，点它外面的暗色区域只当「取消」，不关整个选择器。
+      if (event.target === elements.directoryConfirmBackdrop) {
+        closeDirectoryFavoriteConfirm();
+        return;
+      }
       if (event.target === elements.directoryPickerBackdrop) {
         closeDirectoryPicker();
       }
@@ -3997,7 +4008,9 @@
       target instanceof HTMLSelectElement;
 
     if (event.key === "Escape") {
-      if (!elements.directoryPickerBackdrop.hidden) {
+      if (!elements.directoryConfirmBackdrop.hidden) {
+        closeDirectoryFavoriteConfirm();
+      } else if (!elements.directoryPickerBackdrop.hidden) {
         closeDirectoryPicker();
       } else if (!elements.modalBackdrop.hidden) {
         closeModal();
@@ -5983,22 +5996,6 @@
         `
       )
       .join("");
-    const quickPaths = listing.quickPaths
-      .map(
-        (quickPath) => `
-          <button
-            class="directory-quick ${quickPath.path === listing.currentPath ? "active" : ""}"
-            type="button"
-            data-directory-action="open"
-            data-directory-path="${escapeHtml(quickPath.path)}"
-            title="${escapeHtml(quickPath.path)}"
-          >
-            ${icon("folder")}
-            <span>${escapeHtml(quickPath.label)}</span>
-          </button>
-        `
-      )
-      .join("");
     const directories = listing.directories
       .map((directory) => {
         const selected = state.directorySelected.has(directory.path);
@@ -6087,12 +6084,20 @@
         <button class="button button-secondary" type="button" data-directory-action="go">
           前往
         </button>
+        <button
+          class="button button-secondary directory-favorite-add"
+          id="directoryFavoriteAdd"
+          type="button"
+          data-directory-action="favorite-add"
+        >${icon("plus")}<span>添加为常用目录</span></button>
       </div>
       <div class="directory-context-row">
         <div class="directory-root-list">${roots}</div>
         ${listing.isRepository ? '<span class="directory-current-repo">当前目录是 Git 仓库</span>' : ""}
       </div>
-      <div class="directory-quick-list">${quickPaths}</div>
+      <div class="directory-favorites" id="directoryFavoriteList">
+        ${directoryFavoritesHtml(listing.favorites, listing.currentPath)}
+      </div>
       ${selectionBar}
       <div class="directory-list" role="list">
         ${
@@ -6127,9 +6132,218 @@
         }
       </button>
     `;
+    updateDirectoryFavoriteAdd();
     window.requestAnimationFrame(() => {
       document.getElementById("directoryPathInput")?.focus();
     });
+  }
+
+  // 常用目录：完全由用户添加，服务端持久化在 data/favorite-directories.json。
+  // 这里只做展示与增删请求，不注册任何后台刷新。
+  function directoryFavoriteKey(value) {
+    return String(value || "")
+      .trim()
+      .replace(/[\\/]+$/, "")
+      .toLowerCase();
+  }
+
+  function directoryFavoritesUnavailable() {
+    return !Array.isArray(state.directoryListing?.favorites);
+  }
+
+  function directoryFavoritesHtml(favorites, currentPath) {
+    if (!Array.isArray(favorites)) {
+      // 老后端只有 quickPaths：明确提示重启，不能伪装成「还没有常用目录」。
+      return `<span class="directory-favorites-empty is-error">
+        服务仍是旧版本，缺少常用目录数据。请关掉窗口重新运行一次 .\\start.cmd。
+      </span>`;
+    }
+    if (!favorites.length) {
+      return `<span class="directory-favorites-empty">
+        还没有常用目录，浏览到目标目录后点「添加为常用目录」
+      </span>`;
+    }
+    return favorites
+      .map((favorite) => {
+        const active =
+          directoryFavoriteKey(favorite.path) ===
+          directoryFavoriteKey(currentPath);
+        const missing = favorite.exists === false;
+        const title = `${favorite.path}${missing ? "（目录暂不可用）" : ""}`;
+        return `
+          <span class="directory-favorite${active ? " active" : ""}${missing ? " is-missing" : ""}">
+            <button
+              class="directory-favorite-open"
+              type="button"
+              data-directory-action="open"
+              data-directory-path="${escapeHtml(favorite.path)}"
+              title="${escapeHtml(title)}"
+            >${icon("folder")}<span>${escapeHtml(favorite.label)}</span></button>
+            <button
+              class="directory-favorite-remove"
+              type="button"
+              data-directory-action="favorite-remove"
+              data-directory-path="${escapeHtml(favorite.path)}"
+              title="从常用目录移除"
+              aria-label="移除常用目录 ${escapeHtml(favorite.label)}"
+            >${icon("x")}</button>
+          </span>
+        `;
+      })
+      .join("");
+  }
+
+  function renderDirectoryFavorites() {
+    const container = document.getElementById("directoryFavoriteList");
+    if (!container || !state.directoryListing) {
+      return;
+    }
+    container.innerHTML = directoryFavoritesHtml(
+      state.directoryListing.favorites,
+      state.directoryCurrentPath
+    );
+    updateDirectoryFavoriteAdd();
+  }
+
+  function updateDirectoryFavoriteAdd() {
+    const button = document.getElementById("directoryFavoriteAdd");
+    if (!button || !state.directoryListing) {
+      return;
+    }
+    const favorites = Array.isArray(state.directoryListing.favorites)
+      ? state.directoryListing.favorites
+      : [];
+    const alreadyAdded = favorites.some(
+      (favorite) =>
+        directoryFavoriteKey(favorite.path) ===
+        directoryFavoriteKey(state.directoryCurrentPath)
+    );
+    const unavailable = directoryFavoritesUnavailable();
+    button.disabled = state.directoryFavoriteBusy || alreadyAdded || unavailable;
+    button.innerHTML = alreadyAdded
+      ? `${icon("check")}<span>已在常用目录</span>`
+      : `${icon("plus")}<span>添加为常用目录</span>`;
+    button.title = unavailable
+      ? "服务仍是旧版本，请重新运行 start.cmd"
+      : alreadyAdded
+        ? "当前目录已在常用目录中"
+        : "把当前浏览的目录加入常用目录，下次可一键跳转";
+  }
+
+  function applyDirectoryFavorites(favorites) {
+    if (!state.directoryListing) {
+      return;
+    }
+    state.directoryListing.favorites = Array.isArray(favorites)
+      ? favorites
+      : [];
+    renderDirectoryFavorites();
+  }
+
+  function directoryFavoriteError(error) {
+    const message = String(error?.message || error || "未知错误");
+    // 新接口在旧后端上是 404：明确要求重启，避免用户以为「没保存成功」。
+    if (/404|请求失败 \(404\)|接口不存在|Unexpected token/i.test(message)) {
+      return `${message}\n服务可能仍是旧版本，请关掉窗口重新运行一次 .\\start.cmd 加载新后端。`;
+    }
+    return message;
+  }
+
+  async function addCurrentDirectoryFavorite() {
+    const directoryPath = state.directoryCurrentPath;
+    if (!directoryPath || state.directoryFavoriteBusy) {
+      return;
+    }
+    const requestId = state.directoryRequest;
+    state.directoryFavoriteBusy = true;
+    updateDirectoryFavoriteAdd();
+    try {
+      const result = await api("/api/directories/favorites", {
+        method: "POST",
+        body: { path: directoryPath }
+      });
+      if (requestId !== state.directoryRequest || !state.directoryListing) {
+        return;
+      }
+      applyDirectoryFavorites(result.favorites);
+      showToast("已添加常用目录", `${directoryPath} 已加入，下次可一键跳转`);
+    } catch (error) {
+      showToast("添加常用目录失败", directoryFavoriteError(error), "error");
+    } finally {
+      state.directoryFavoriteBusy = false;
+      if (requestId === state.directoryRequest) {
+        updateDirectoryFavoriteAdd();
+      }
+    }
+  }
+
+  function closeDirectoryFavoriteConfirm() {
+    if (!elements.directoryConfirmBackdrop.hidden) {
+      elements.directoryConfirmBackdrop.hidden = true;
+    }
+    state.directoryFavoriteRemovePath = "";
+  }
+
+  function requestRemoveDirectoryFavorite(directoryPath) {
+    if (
+      !directoryPath ||
+      state.directoryFavoriteBusy ||
+      directoryFavoritesUnavailable() ||
+      !elements.directoryConfirmBackdrop.hidden
+    ) {
+      return;
+    }
+    const favorites = Array.isArray(state.directoryListing?.favorites)
+      ? state.directoryListing.favorites
+      : [];
+    const favorite = favorites.find(
+      (item) =>
+        directoryFavoriteKey(item.path) === directoryFavoriteKey(directoryPath)
+    );
+    if (!favorite) {
+      return;
+    }
+    state.directoryFavoriteRemovePath = favorite.path;
+    elements.directoryConfirmMessage.innerHTML =
+      `即将从常用目录移除 <strong>${escapeHtml(favorite.label)}</strong>：` +
+      `<code>${escapeHtml(favorite.path)}</code>`;
+    elements.directoryConfirmBackdrop.hidden = false;
+    // 默认焦点落在「取消」，连按 Enter 也不会误删。
+    window.requestAnimationFrame(() => {
+      elements.directoryConfirmBackdrop
+        .querySelector('[data-directory-action="favorite-remove-cancel"]')
+        ?.focus();
+    });
+  }
+
+  async function removeDirectoryFavorite(directoryPath) {
+    if (!directoryPath || state.directoryFavoriteBusy) {
+      return;
+    }
+    const requestId = state.directoryRequest;
+    state.directoryFavoriteBusy = true;
+    updateDirectoryFavoriteAdd();
+    try {
+      const result = await api("/api/directories/favorites", {
+        method: "DELETE",
+        body: { path: directoryPath }
+      });
+      if (requestId !== state.directoryRequest || !state.directoryListing) {
+        return;
+      }
+      applyDirectoryFavorites(result.favorites);
+      showToast(
+        "已移除常用目录",
+        `${directoryPath} 已从常用目录移除，磁盘目录未改动；需要时可重新添加`
+      );
+    } catch (error) {
+      showToast("移除常用目录失败", directoryFavoriteError(error), "error");
+    } finally {
+      state.directoryFavoriteBusy = false;
+      if (requestId === state.directoryRequest) {
+        updateDirectoryFavoriteAdd();
+      }
+    }
   }
 
   function handleDirectoryAction(button) {
@@ -6151,6 +6365,26 @@
     if (action === "go") {
       const input = document.getElementById("directoryPathInput");
       loadDirectory(input?.value || "");
+      return;
+    }
+    if (action === "favorite-add") {
+      addCurrentDirectoryFavorite();
+      return;
+    }
+    if (action === "favorite-remove") {
+      requestRemoveDirectoryFavorite(button.dataset.directoryPath || "");
+      return;
+    }
+    if (action === "favorite-remove-cancel") {
+      closeDirectoryFavoriteConfirm();
+      return;
+    }
+    if (action === "favorite-remove-confirm") {
+      const pendingPath = state.directoryFavoriteRemovePath;
+      closeDirectoryFavoriteConfirm();
+      if (pendingPath) {
+        removeDirectoryFavorite(pendingPath);
+      }
       return;
     }
     if (action === "select") {
@@ -6319,6 +6553,7 @@
   }
 
   function closeDirectoryPicker() {
+    closeDirectoryFavoriteConfirm();
     state.directoryRequest += 1;
     elements.directoryPickerBackdrop.hidden = true;
     elements.directoryPickerBody.innerHTML = "";
@@ -6327,6 +6562,7 @@
     state.directoryCurrentPath = "";
     state.directoryListing = null;
     state.directoryLoading = false;
+    state.directoryFavoriteBusy = false;
     state.directoryMultiple = false;
     state.directorySelected.clear();
   }

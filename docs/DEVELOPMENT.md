@@ -139,7 +139,7 @@ node tools/check-docs.js
 
 ## 开发中的数据安全
 
-- 能用 `<repo>/.workbuddy/scratch/` 里的临时仓库测试时，不要直接编辑 `data/repositories.json` 伪造数据。
+- 能用 `<repo>/.workbuddy/scratch/` 里的临时仓库测试时，不要直接编辑 `data/repositories.json` 或 `data/favorite-directories.json` 伪造数据；用 `GITDECK_DATA_DIR` 指到沙盒目录。
 - 临时目录已被 `.gitignore` 忽略，不要在项目根另建临时目录。
 - 浏览器自动化结束后用 `node tools/clean-scratch.js` 清理测试元数据、仓库和目录。
 - 不得影响用户现有工作区和业务仓库。

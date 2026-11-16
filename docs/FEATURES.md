@@ -25,6 +25,7 @@
 
 - 手动输入路径添加仓库。
 - 使用内置目录浏览器选择目录；列表滚动保持流畅（遮罩不做全屏模糊、滚动时不写 DOM、选目录期间暂停后台整页刷新）。
+- 目录浏览器的常用目录**完全由用户维护**：地址栏右侧「添加为常用目录」把当前浏览目录加入，条目显示在盘符下方，点击一键跳转、点 × 移除，重开应用仍在。**点 × 不会立刻删除**，会先弹出确认框显示目录名与完整路径；只有点「确认移除」才删除，取消 / Esc / 点外侧都保留原条目，默认焦点在「取消」。确认框明确说明只移除快捷方式、不动磁盘目录。没有内置的「用户目录 / GitDeck 项目」等固定快捷项；目录暂时不可访问时条目变灰并提示，仍可移除。最多 30 个。
 - 目录浏览器支持**多选批量添加**：勾选多个 Git 仓库后一次加入当前工作区；可「全选 Git 仓库」、清空、把当前目录加入选择，并且切换目录后已勾选的仓库仍保留。扫描目录的目录选择仍为单选。
 - 扫描上级目录并批量选择发现的仓库：结果默认全选，列表上方提供**全选 / 反选**，右侧实时把已选仓库名用顿号拼接展示（`已选 N/M 个：A、B、C`）；完整路径放在悬停提示里，过长时单行省略。底部按钮同步显示「添加 N 个仓库」，0 选中时禁用。
 - 新仓库加入当前工作区。
@@ -33,7 +34,8 @@
 
 - `addRepository()` 获取 Git 顶层目录，并支持 Windows 所有权不一致时的精确 `safe.directory` 回退。
 - `discoverRepositories()` 递归扫描，并跳过常见构建与依赖目录。
-- `listDirectories()` 为内置目录选择器提供数据。
+- `listDirectories()` 为内置目录选择器提供数据，并把 `favorites` 一起返回。
+- 常用目录：`src/favorite-directories.js` 读写 `data/favorite-directories.json`（路径规范化、目录存在校验、大小写去重、30 个上限、串行原子写）；`POST/DELETE /api/directories/favorites` 只接受已存在目录 / 允许移除失效项；前端 `directoryFavoritesHtml()` / `renderDirectoryFavorites()` / `updateDirectoryFavoriteAdd()` 增量更新，旧后端（响应无 `favorites`）明确提示重新运行 `start.cmd`。移除确认由 `requestRemoveDirectoryFavorite()` / `closeDirectoryFavoriteConfirm()` 与 `#directoryConfirmBackdrop` 承担，删除请求只挂在 `favorite-remove-confirm` 分支；该确认层是目录选择器自己的一层，不复用 `#modalBackdrop`，以免冲掉底下「添加仓库」弹窗的表单；移除成功后 toast 提示磁盘目录未改动、可重新添加。
 - 前端：`openAddRepositoryModal()`、`openScanModal()`、`openDirectoryPicker()`、`renderDirectoryPicker()`。
 - 扫描选择条：`renderScanModalBody()` 在 `.scan-selection-bar` 里渲染按钮与 `#scanSelectionSummary`，复选框带 `data-scan-name`；`scanRepositoryInputs()` / `updateScanSelectionUI()` 增量改写清单文本、按钮禁用态和底部文案，勾选变化走 `elements.modalBody` 的 `change` 委托，不重建 `.scan-results`；`handleModalAction()` 分发 `scan-select-all` / `scan-invert-selection`。
 - 多选：`state.directoryMultiple` / `directorySelected`（`Set`，跨目录保留）、`handleDirectoryCheck()`、`updateDirectorySelectionUI()`、`syncDirectoryRowChecks()`、`selectAllVisibleRepositories()`、`addSelectedDirectories()`；批量添加复用 `POST /api/repositories` 串行落盘，单次上限 50 个，失败项留在选择集里可重试。

@@ -2,6 +2,30 @@
 
 本文件记录已经实现且用户可感知的迭代。新记录放在顶部；复杂功能可以在 `docs/features/` 下新增详细记录。
 
+## 2026-11-16 - 常用目录移除改为二次确认
+
+- 用户反馈：常用目录条目的 × 太容易误点，要求「删除的时候加弹窗提醒」「确认后再删除」。
+- 根因：`handleDirectoryAction()` 的 `favorite-remove` 分支直接调 `removeDirectoryFavorite()` 发 `DELETE`，点一下 × 就永久丢掉条目，没有撤销与确认。
+- 关键约束（先定位再改）：目录选择器经常是从「添加仓库」弹窗里叠上来的，`#modalBackdrop` 此时装着 `#addRepositoryPath` 表单；它层级 100、目录选择器 120，且 `closeModal()` 会在目录选择器打开时顺手关掉它。所以**不能复用全局 `showConfirm()`**，否则确认框被遮住、关闭时还会连带关掉目录选择器或冲掉底下的表单。
+- 改动（纯前端 `public/index.html` / `styles.css` / `app.js`，接口与数据文件不变）：
+  - 在 `#directoryPickerBackdrop` 内新增独立确认层 `#directoryConfirmBackdrop`（`role="alertdialog"`、`position: absolute` 覆盖选择器），显示目录名 + 完整路径，并注明「只移除快捷方式，不会删除磁盘上的目录或仓库；需要时可重新添加」。
+  - 点 × 只调 `requestRemoveDirectoryFavorite()`：`state.directoryFavoriteRemovePath` 暂存目标路径、打开确认层、把焦点放到「取消」；不发请求。重复打开、目标不存在、`favorites` 缺失（旧后端）都不弹。
+  - 只有点「确认移除」才调 `removeDirectoryFavorite(pendingPath)` 发 `DELETE`；「取消」、点确认层外侧暗区、按 Esc 都只 `closeDirectoryFavoriteConfirm()`，目录选择器保持打开、条目保留。`closeDirectoryPicker()` 顺带清理确认层。移除成功后 toast 提示磁盘目录未改动、可重新添加。
+- 验证：`tests/directory-confirm.test.js` 4 项（从 `app.js` 抽取真实函数做「点 × 不删除 / 焦点在取消 / 重复弹出保护」行为断言 + 源码约束：删除请求只挂在确认分支、Esc 优先级、确认层不复用 `#modalBackdrop`）；CDP 真实鼠标点检 16 项全通过：点 × 弹出确认且目录选择器与底下的添加仓库表单都完好、取消与 Esc 不删除、确认后条目消失并回空态、0 个 JS 错误。`node --test` 78/78、`check-docs` 23 篇。
+- 生效：只改了 `public/`，按 F5 即可；不需要重启后端。
+
+## 2026-11-16 - 目录选择器改为用户自定义常用目录
+
+- 用户反馈：目录选择器里的「用户目录」「GitDeck 项目」两个内置快捷按钮没用，要求删掉，改成一个按钮让自己把常用目录加到这里展示。
+- 根因：`src/directories.js` 的 `listQuickPaths()` 把 `os.homedir()`、项目根目录和当前目录硬编码成快捷项，前端 `renderDirectoryPicker()` 直接渲染，用户既不能加也不能删。
+- 改动：
+  - 删除 `listQuickPaths()` 及两个内置项（连同隐含的「当前目录」快捷项），`listDirectories()` 改为返回 `favorites`；空列表时显示引导文案，不再塞任何预设目录。
+  - 新增 `src/favorite-directories.js`：常用目录存 `data/favorite-directories.json`（独立文件，不参与 `repositories.json` 版本迁移），读-改-写走串行队列 + 临时文件原子替换；添加时校验目录真实存在、大小写/尾斜杠去重（幂等）、上限 30；移除不要求目录仍存在；坏 JSON / 脏数组按空或去重清洗；失效目录标记 `exists: false` 仍可移除。
+  - 新增 `POST/DELETE /api/directories/favorites`（同样校验会话令牌）。地址栏「前往」右侧新增「添加为常用目录」按钮，条目显示在盘符下方：点击一键跳转、× 移除；当前目录已添加时按钮变「已在常用目录」并禁用。
+  - 增删只重写常用目录容器，不重建目录列表 DOM（多选勾选与滚动位置不受影响）；请求用 `directoryRequest` 防迟到响应回填，`directoryFavoriteBusy` 防连点，无后台任务。旧后端（响应无 `favorites`）明确提示重新运行 `start.cmd`，不伪装成「还没有常用目录」。
+- 验证：`tests/favorite-directories.test.js` 9 项（模块行为 + 从 `app.js` 抽真实渲染纯函数 + 源码约束）、`tests/api.test.js` 端到端（添加/重复/移除/400/403/列表响应）；CDP 真实鼠标点检：无内置快捷项 → 添加出现条目且按钮禁用 → 上一级后点条目跳回原路径 → × 恢复空态 → 增删不重建目录列表 → 0 个 JS 错误。
+- 生效：`public/` 改动按 F5；`src/` 改动需关窗重新运行 `.\start.cmd`。
+
 ## 2026-11-11 - 文件列表支持 Shift 范围框选并批量勾选提交
 
 - 用户反馈：改动文件多时逐行点勾选框太慢，希望「选中第一个 → 按住 Shift 点后面一个 → 中间整段被选中（类似 VSCode / TortoiseGit 的多行高亮）→ 点其中一个勾选框就批量都勾上」，以便一次提交。

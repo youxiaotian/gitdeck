@@ -1,7 +1,7 @@
 "use strict";
 
 // @module directories
-// 目录扫描、内置目录浏览器、系统盘符与快捷路径。
+// 目录扫描、内置目录浏览器、系统盘符与用户常用目录。
 // 修改注意：discoverRepositories 的 ignoredNames 和 depth 上限是安全边界。
 
 const fs = require("node:fs/promises");
@@ -9,6 +9,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { APP_ROOT } = require("./config");
 const { httpError } = require("./http");
+const { listFavorites } = require("./favorite-directories");
 
 async function discoverRepositories(rootInput, maxDepth) {
   if (!rootInput || typeof rootInput !== "string") {
@@ -110,9 +111,9 @@ async function listDirectories(inputPath) {
   const parentCandidate = path.dirname(currentPath);
   const parentPath =
     parentCandidate === currentPath ? null : parentCandidate;
-  const [roots, quickPaths] = await Promise.all([
+  const [roots, favorites] = await Promise.all([
     listSystemRoots(),
-    listQuickPaths(currentPath)
+    listFavorites()
   ]);
 
   return {
@@ -121,7 +122,7 @@ async function listDirectories(inputPath) {
     isRepository: await isRepositoryRoot(currentPath),
     directories: directoryItems,
     roots,
-    quickPaths
+    favorites
   };
 }
 
@@ -186,28 +187,6 @@ async function listSystemRoots() {
   return accessible.filter(Boolean);
 }
 
-async function listQuickPaths(currentPath) {
-  const candidates = [
-    { label: "用户目录", path: os.homedir() },
-    { label: "GitDeck 项目", path: APP_ROOT },
-    { label: "当前目录", path: currentPath }
-  ];
-  const seen = new Set();
-  const result = [];
-  for (const candidate of candidates) {
-    if (
-      !candidate.path ||
-      seen.has(candidate.path.toLowerCase()) ||
-      !(await fs.stat(candidate.path).catch(() => null))?.isDirectory()
-    ) {
-      continue;
-    }
-    seen.add(candidate.path.toLowerCase());
-    result.push(candidate);
-  }
-  return result;
-}
-
 // 列出仓库根目录第一层的 Visual Studio 解决方案文件（*.sln）。
 // 与 git 状态无关：只读一次目录，未改动的文件也会返回。
 // 不递归子目录：用户只要仓库根目录这一层，避免遍历大仓库目录树拖慢刷新。
@@ -236,6 +215,5 @@ module.exports = {
   findExistingDirectory,
   isRepositoryRoot,
   listSystemRoots,
-  listQuickPaths,
   listSolutions
 };

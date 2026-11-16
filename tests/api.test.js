@@ -137,6 +137,60 @@ test("本地 API 能端到端管理真实 Git 仓库", async (context) => {
   );
   assert.equal(repositoryEntry?.isRepository, true);
 
+  // 常用目录：不再内置固定快捷项，由用户添加并落盘，增删走独立接口。
+  assert.deepEqual(listing.favorites, [], "目录选择器不再内置固定快捷目录");
+  const favoriteAdded = await callApi(
+    baseUrl,
+    token,
+    "/api/directories/favorites",
+    { method: "POST", body: { path: repositoryPath } }
+  );
+  assert.equal(favoriteAdded.favorites.length, 1);
+  assert.equal(favoriteAdded.favorites[0].label, "demo-repository");
+  assert.equal(favoriteAdded.favorites[0].exists, true);
+  const listingWithFavorite = await callApi(
+    baseUrl,
+    token,
+    "/api/directories/list",
+    { method: "POST", body: { path: fixtureRoot } }
+  );
+  assert.equal(listingWithFavorite.favorites.length, 1);
+  await fs.stat(path.join(dataPath, "favorite-directories.json"));
+
+  const duplicateFavorite = await callApi(
+    baseUrl,
+    token,
+    "/api/directories/favorites",
+    { method: "POST", body: { path: `${repositoryPath}\\` } }
+  );
+  assert.equal(duplicateFavorite.favorites.length, 1, "重复添加幂等");
+  await assert.rejects(
+    () =>
+      callApi(baseUrl, token, "/api/directories/favorites", {
+        method: "POST",
+        body: { path: path.join(fixtureRoot, "missing-favorite") }
+      }),
+    /目录不存在或无法访问/
+  );
+  const untrustedFavorite = await fetch(
+    `${baseUrl}/api/directories/favorites`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: repositoryPath })
+    }
+  );
+  assert.equal(untrustedFavorite.status, 403, "常用目录接口需要会话令牌");
+  await untrustedFavorite.text();
+
+  const favoriteRemoved = await callApi(
+    baseUrl,
+    token,
+    "/api/directories/favorites",
+    { method: "DELETE", body: { path: repositoryPath } }
+  );
+  assert.deepEqual(favoriteRemoved.favorites, []);
+
   const addResponse = await callApi(baseUrl, token, "/api/repositories", {
     method: "POST",
     body: { path: repositoryPath }

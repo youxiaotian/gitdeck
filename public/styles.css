@@ -3667,6 +3667,77 @@ body.is-resizing * {
   -webkit-backdrop-filter: none;
 }
 
+/* 常用目录的移除确认是目录选择器自己的一层，不复用 #modalBackdrop：
+   目录选择器常从「添加仓库」弹窗里叠上来，覆盖全局弹窗会冲掉底下的表单。 */
+.directory-confirm-backdrop {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(12, 23, 19, 0.48);
+}
+
+.directory-confirm-card {
+  width: min(430px, 100%);
+  padding: 18px;
+  border: 1px solid #cfcabe;
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: 0 24px 70px rgba(16, 27, 23, 0.3);
+}
+
+.directory-confirm-card h2 {
+  margin: 6px 0 10px;
+  color: var(--ink);
+  font-size: 16px;
+}
+
+.directory-confirm-copy {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.directory-confirm-copy strong {
+  color: var(--ink);
+}
+
+.directory-confirm-copy code {
+  display: block;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border: 1px solid #e5e1d8;
+  border-radius: var(--radius-sm);
+  background: #f7f5ef;
+  color: var(--ink);
+  font-size: 10px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.directory-confirm-note {
+  margin: 12px 0 0;
+  padding: 9px;
+  border: 1px solid #e7c9c4;
+  border-radius: var(--radius-sm);
+  background: var(--red-soft);
+  color: var(--red);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.directory-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
 body.modal-open {
   overflow: hidden;
 }
@@ -3914,9 +3985,26 @@ body.modal-open {
 
 .directory-path-row {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) auto;
+  grid-template-columns: 32px minmax(0, 1fr) auto auto;
   gap: 7px;
   align-items: center;
+}
+
+.directory-favorite-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.directory-favorite-add .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.directory-favorite-add:disabled {
+  cursor: default;
+  opacity: 0.62;
 }
 
 .directory-path-row .icon-button {
@@ -3985,35 +4073,80 @@ body.modal-open {
   font-weight: 700;
 }
 
-.directory-quick-list {
+.directory-favorites {
   display: flex;
+  min-height: 28px;
+  max-height: 88px;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 5px;
   margin: 4px 0 9px;
   overflow: auto;
+  overscroll-behavior: contain;
 }
 
-.directory-quick {
+.directory-favorites-empty {
+  color: var(--ink-soft);
+  font-size: 9px;
+  line-height: 1.5;
+}
+
+.directory-favorites-empty.is-error {
+  color: #a53d33;
+  font-weight: 600;
+}
+
+.directory-favorite {
   display: inline-flex;
-  min-height: 28px;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 8px;
+  align-items: stretch;
   border: 1px solid #e5e1d8;
   border-radius: var(--radius-sm);
   background: #f7f5ef;
   color: var(--ink-soft);
   font-size: 9px;
-  white-space: nowrap;
+  overflow: hidden;
 }
 
-.directory-quick:hover,
-.directory-quick.active {
+.directory-favorite:hover,
+.directory-favorite.active {
   border-color: #bfd1c8;
   background: #eef5f1;
   color: var(--green-deep);
 }
 
-.directory-quick .icon {
+.directory-favorite.is-missing {
+  opacity: 0.6;
+}
+
+.directory-favorite-open,
+.directory-favorite-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.directory-favorite-open {
+  min-height: 28px;
+  gap: 5px;
+  padding: 5px 8px;
+}
+
+.directory-favorite-remove {
+  width: 22px;
+  border-left: 1px solid #e5e1d8;
+}
+
+.directory-favorite-remove:hover {
+  background: #f6e4df;
+  color: #a53d33;
+}
+
+.directory-favorite .icon {
   width: 13px;
   height: 13px;
 }

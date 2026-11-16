@@ -746,6 +746,38 @@
         <div class="modal-body directory-picker-body" id="directoryPickerBody"></div>
         <div class="modal-footer directory-picker-footer" id="directoryPickerFooter"></div>
       </div>
+      <div class="directory-confirm-backdrop" id="directoryConfirmBackdrop" hidden>
+        <div
+          class="directory-confirm-card"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="directoryConfirmTitle"
+          aria-describedby="directoryConfirmMessage"
+        >
+          <span class="eyebrow">常用目录</span>
+          <h2 id="directoryConfirmTitle">移除这个常用目录？</h2>
+          <p class="directory-confirm-copy" id="directoryConfirmMessage"></p>
+          <p class="directory-confirm-note">
+            只移除常用目录里的这个快捷方式，不会删除磁盘上的目录或仓库；需要时可以重新添加。
+          </p>
+          <div class="directory-confirm-actions">
+            <button
+              class="button button-quiet"
+              type="button"
+              data-directory-action="favorite-remove-cancel"
+            >
+              取消
+            </button>
+            <button
+              class="button button-danger"
+              type="button"
+              data-directory-action="favorite-remove-confirm"
+            >
+              确认移除
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div class="toast-region" id="toastRegion" aria-live="polite"></div>

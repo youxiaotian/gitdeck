@@ -28,6 +28,7 @@ const {
   listDirectories,
   listSolutions
 } = require("./directories");
+const { addFavorite, removeFavorite } = require("./favorite-directories");
 const {
   getCommitHistory,
   getRepositoryDetail,
@@ -175,6 +176,19 @@ async function handleApi(request, response, url) {
     const listing = await listDirectories(body.path);
     sendJson(response, 200, listing);
     return;
+  }
+
+  if (url.pathname === "/api/directories/favorites") {
+    if (request.method === "POST") {
+      const body = await readJson(request);
+      sendJson(response, 200, { favorites: await addFavorite(body.path) });
+      return;
+    }
+    if (request.method === "DELETE") {
+      const body = await readJson(request);
+      sendJson(response, 200, { favorites: await removeFavorite(body.path) });
+      return;
+    }
   }
 
   const moveRepositoryMatch = url.pathname.match(

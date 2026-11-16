@@ -40,7 +40,8 @@
 | 内容哈希/二进制判定 | `src/paths.js` | `hashContent()`、`isProbablyBinary()` |
 | 未跟踪文件补丁 | `src/paths.js` | `createUntrackedPatch()` |
 | 目录扫描 | `src/directories.js` | `discoverRepositories()` |
-| 目录浏览器 | `src/directories.js` | `listDirectories()`、`findExistingDirectory()`、`listSystemRoots()`、`listQuickPaths()` |
+| 目录浏览器 | `src/directories.js` | `listDirectories()`、`findExistingDirectory()`、`listSystemRoots()`、`listSolutions()` |
+| 目录选择器常用目录（用户自定义，无内置项） | `src/favorite-directories.js`、`src/routes.js` | `listFavorites()`、`addFavorite()`、`removeFavorite()`、`normalizeFavoriteKey()`、`favoriteLabel()`；`POST/DELETE /api/directories/favorites` |
 | 子进程封装 / 锁冲突重试 | `src/process.js` | `runProcess()`、`runGit()`（失败后 `recoverIndexLock()` + 只重试一次）、`gitAction()`、`toGitPath()`、`consumeRecoveryNotes()` |
 | 陈旧索引锁处理 | `src/index-lock.js` | `isIndexLockError()`、`resolveGitDir()`、`probeIndexLock()`（Windows `FileShare.None` 独占探测 + 占用进程清单）、`recoverIndexLock()`、`formatIndexLockHeldError()` |
 | 单仓库动作锁 | `src/locks.js` | `acquireRepositoryLock()` |
@@ -74,7 +75,9 @@
 | Stash | `renderStashList()`、`openStashModal()`、`requestStashAction()` |
 | 远端 | `renderRemoteList()` |
 | 弹窗 | `openModal()`、`closeModal()`、`showConfirm()`、`withModalButton()` |
-| 目录选择器 | `openDirectoryPicker()`、`loadDirectory()`、`renderDirectoryPicker()` |
+| 目录选择器 | `openDirectoryPicker()`、`loadDirectory()`、`renderDirectoryPicker()`、`handleDirectoryAction()` |
+| 目录选择器常用目录（添加 / 展示 / 跳转 / 移除） | `directoryFavoriteKey()`、`directoryFavoritesUnavailable()`、`directoryFavoritesHtml()`、`renderDirectoryFavorites()`、`updateDirectoryFavoriteAdd()`、`applyDirectoryFavorites()`、`addCurrentDirectoryFavorite()`、`removeDirectoryFavorite()`、`directoryFavoriteError()`；状态 `directoryFavoriteBusy` |
+| 常用目录移除二次确认（点 × 不删、确认后才删） | `requestRemoveDirectoryFavorite()`、`closeDirectoryFavoriteConfirm()`、`handleDirectoryAction()` 的 `favorite-remove` / `favorite-remove-cancel` / `favorite-remove-confirm`、`handleKeydown()` 的 Esc 优先级、`closeDirectoryPicker()`；状态 `directoryFavoriteRemovePath`；DOM `#directoryConfirmBackdrop` / `#directoryConfirmMessage` |
 | 扫描结果全选 / 反选与已选清单 | `renderScanModalBody()`（含 `data-scan-name`）、`scanRepositoryInputs()`、`updateScanSelectionUI()`、`handleModalAction()` 的 `scan-select-all` / `scan-invert-selection` |
 | 事件分发 | `handleDocumentClick()`、`handleKeydown()` |
 | 分栏拖动 | `initializeResizers()`、`setResizerWidth()` |
@@ -88,7 +91,9 @@
 
 | 需求 | 文件 |
 | --- | --- |
-| 用户数据 | `data/repositories.json`（版本 3，含 `order`） |
+| 用户数据 | `data/repositories.json`（版本 4，多工作区归属）、`data/favorite-directories.json`（目录选择器常用目录，版本 1） |
+| 常用目录测试 | `tests/favorite-directories.test.js` |
+| 常用目录移除确认层测试 | `tests/directory-confirm.test.js` |
 | 端到端 API 测试 | `tests/api.test.js` |
 | 解析工具测试 | `tests/git-utils.test.js` |
 | 项目文件约束测试 | `tests/project-files.test.js` |

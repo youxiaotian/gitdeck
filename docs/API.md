@@ -198,7 +198,23 @@
 { "path": "<repo>/.workbuddy/scratch" }
 ```
 
-响应包含 `currentPath`、`parentPath`、`directories`、`roots`、`quickPaths` 和 `isRepository`。
+响应包含 `currentPath`、`parentPath`、`directories`、`roots`、`favorites` 和 `isRepository`。`favorites` 是目录选择器的常用目录（`{ label, path, exists }`），完全由用户添加，没有内置的「用户目录 / GitDeck 项目」快捷项；`exists: false` 表示目录暂时不可访问，仍会展示以便移除。
+
+### `POST /api/directories/favorites`
+
+把当前浏览的目录加入常用目录。
+
+```json
+{ "path": "<repo>/.workbuddy/scratch" }
+```
+
+路径用 `path.resolve()` 规范化，必须是已存在且可访问的目录；大小写与尾部分隔符不同的同一路径视为重复，重复添加幂等。最多 30 个，超出返回 400。响应 `{ "favorites": [...] }`。
+
+### `DELETE /api/directories/favorites`
+
+从常用目录移除，请求体同样是 `{ "path": "..." }`。移除不要求目录仍存在，以便清理失效项；响应 `{ "favorites": [...] }`。
+
+两个接口与其它 API 一样需要 `X-GitDeck-Token`，未带令牌返回 403。
 
 ## 仓库状态和详情
 

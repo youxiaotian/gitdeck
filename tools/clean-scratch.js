@@ -41,6 +41,7 @@ const PROTECTED_TARGETS = new Set([
   'node_modules',
   '.workbuddy/memory',
   'data/repositories.json',
+  'data/favorite-directories.json',
   'data/server.log',
   'package.json',
   'package-lock.json'

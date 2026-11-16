@@ -66,7 +66,7 @@
 
 ### 用户数据
 
-- `data/repositories.json` 是用户数据。测试和开发不得重置它。
+- `data/repositories.json` 和 `data/favorite-directories.json` 都是用户数据。测试和开发不得重置它们（测试用 `GITDECK_DATA_DIR` 指到 `<repo>/.workbuddy/scratch/`）。
 - 测试必须在工作区内创建临时仓库，并在清理阶段删除。
 - 从工作区移除仓库只删除 GitDeck 元数据，不删除磁盘文件。
 - 不得覆盖或回滚工作区中与本任务无关的现有改动。
@@ -113,6 +113,7 @@
 | `src/git-actions.js` | 动作白名单分发（暂存/提交/还原/分支/Stash/Diff/文件） |
 | `src/paths.js` | 仓库内路径校验、可编辑文件解析、哈希、二进制判定 |
 | `src/directories.js` | 目录扫描与内置目录浏览器 |
+| `src/favorite-directories.js` | 目录选择器常用目录的独立持久化（增删校验、串行原子写、失效目录标记） |
 | `src/process.js` | 子进程封装，`runGit` 注入 `safe.directory` |
 | `src/locks.js` | 单仓库动作串行化锁 |
 | `src/shell.js` | 资源管理器、终端、TortoiseGit |

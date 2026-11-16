@@ -27,6 +27,31 @@ node --test
 - `index.lock` 默认逻辑的源码约束：`src/index-lock.js` 不得注册任何定时器或后台巡检、`server.js` 常驻路径不得调用恢复逻辑、用 `FileShare.None` 独占判定、只处理 Git 目录内的锁、`probe.held` 判断必须排在 `fs.unlink` 之前、`runGit()` 只重试一次、多行错误 toast 保留换行且不被 3 行截断；
 - 文件列表 Shift 框选：`tests/file-range.test.js` 从 `app.js` 抽取真实纯函数做行为断言（正/逆序范围含两端、锚点或目标失效、范围里点勾选框整段统一勾选/取消、Shift + 点勾选框、折叠隐藏文件不参与、范围外只切单行），并有源码约束断言（勾选分支不重建 `fileGroups`、Shift 点击阻止文本选区、视图切换清理选区、无后台任务）。
 
+### `tests/favorite-directories.test.js`
+
+用 `<repo>/.workbuddy/scratch/` 里的独立 `GITDECK_DATA_DIR` 验证常用目录：
+
+- 默认无内置快捷项；添加后写 `favorite-directories.json` 并返回 `label` / `path` / `exists`；
+- 大小写与尾部分隔符去重、重复添加幂等、并发添加串行不互相覆盖；
+- 空值 / 不存在路径 / 普通文件返回 400 且不污染已有数据；30 个上限明确报错；
+- 目录失效时仍列出并标记、可移除；坏 JSON 与脏数组按空/去重清洗；
+- 从真实 `public/app.js` 抽取 `directoryFavoritesHtml()` 等纯函数断言空态、旧后端重启提示、条目 HTML 与标签转义；
+- 源码约束：内置快捷目录已移除、新路由与样式齐备、常用目录模块无定时器/后台任务；
+- `tests/api.test.js` 额外做端到端：列表返回 `favorites`、添加/重复/移除、不存在路径 400、无令牌 403。
+
+UI 变化另用独立端口 + 独立数据目录 + 沙盒 Chrome profile 的 CDP 真实鼠标点检：打开目录选择器 → 无「用户目录 / GitDeck 项目」→ 点「添加为常用目录」出现条目且按钮变「已在常用目录」→ 上一级后点条目跳回原路径 → 点 × 恢复空态；增删期间目录列表 DOM 不被重建，页面 0 个 JS 错误。
+
+### `tests/directory-confirm.test.js`
+
+常用目录移除的二次确认（`public/index.html` / `styles.css` / `app.js` 源码约束 + 从真实 `app.js` 抽取函数做行为断言）：
+
+- 点 × 只打开确认层、写入目标路径、默认焦点落在「取消」；注入的 `removeDirectoryFavorite` stub 一旦被调用就抛错，防止「点 × 就删」回归；
+- 确认层已打开、目标不在列表、`favorites` 缺失时都不重复弹出；`closeDirectoryFavoriteConfirm()` 清空暂存路径；
+- 源码约束：`DELETE` 只挂在 `favorite-remove-confirm` 分支，`favorite-remove` 分支不得直接调用删除；Esc 判断必须先于目录选择器；`closeDirectoryPicker()` 清理确认层；
+- 确认层是 `#directoryPickerBackdrop` 内的独立层、CSS 用 `position: absolute`，源码中不得出现 `showConfirm()` / `openModal()` / `modalBackdrop`，避免冲掉底下「添加仓库」弹窗的表单。
+
+CDP 真实鼠标点检另覆盖 16 项：点 × 后确认层可见且目录选择器与 `#addRepositoryPath` 都完好、取消 / Esc 只收确认层不删除、确认后条目消失并回空态、0 个 JS 错误。
+
 ### `tests/index-lock.test.js`
 
 在 `.workbuddy/scratch/` 里创建真实 Git 仓库并制造锁，验证：
