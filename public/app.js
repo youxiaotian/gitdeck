@@ -28,10 +28,10 @@
     contextHistoryRequest: 0,
     fileFilter: "all",
     solutionFilter: false,
-    // 解决方案不是「当前仓库的文件过滤」，而是跨仓库的快捷列表：
-    // 一次扫描所有已添加仓库，之后靠缓存、范围与关键字快速定位。
+    // 解决方案只扫描当前选中仓库根目录第一层的 .sln，结果按仓库 id 缓存：
+    // 切换仓库时重建列表、按需扫描；搜索只读缓存，只有「重新扫描」强制读盘。
+    // 请求失败绝不能伪装成「目录下没有 .sln」。
     solutionCatalog: [],
-    solutionScope: "all",
     solutionSearch: "",
     solutionCache: new Map(),
     solutionsError: "",
@@ -1390,11 +1390,14 @@
   }
 
   function toSolutionEntry(item) {
+    const repository = state.repositories.find(
+      (entry) => entry.id === item.repositoryId
+    );
     return {
       path: item.display,
       relativePath: item.path,
       repositoryId: item.repositoryId,
-      repositoryName: item.repositoryName,
+      repositoryName: repository?.name || "当前仓库",
       solutionKey: item.key,
       groups: new Set(),
       solution: true
@@ -1405,62 +1408,52 @@
     return state.solutionCatalog.find((item) => item.key === key) || null;
   }
 
-  // 解决方案不是「当前仓库的文件过滤」：一次汇总所有已添加仓库下的 .sln，
-  // 结果按仓库缓存在内存里。切换仓库、搜索、切范围都不再读磁盘，
-  // 只有「重新扫描」会清缓存。请求失败绝不能伪装成「目录下没有 .sln」。
+  // 只扫描当前选中仓库根目录第一层的 .sln，不碰其它仓库。
+  // 结果按仓库 id 缓存在内存里，切回已扫过的仓库不必再读磁盘；
+  // 只有「重新扫描」会清掉当前仓库缓存。请求失败绝不能伪装成「目录下没有 .sln」。
   async function fetchSolutions({ force = false } = {}) {
-    if (!state.selectedId) {
+    const repositoryId = state.selectedId;
+    if (!repositoryId) {
       return;
     }
     const requestId = ++state.solutionsRequest;
     if (force) {
-      state.solutionCache.clear();
+      state.solutionCache.delete(repositoryId);
     }
     state.solutionsError = "";
     state.solutionsLoading = true;
     renderChanges(state.detail?.summary);
 
-    const pending = state.repositories.filter(
-      (repository) => !state.solutionCache.has(repository.id)
-    );
     const failures = [];
-    // 一次最多 4 个并发，避免同时扫多个大仓库把界面拖住。
-    for (let index = 0; index < pending.length; index += 4) {
-      const batch = pending.slice(index, index + 4);
-      await Promise.all(
-        batch.map(async (repository) => {
-          try {
-            const data = await api(
-              `/api/repositories/${repository.id}/solutions`,
-              { method: "GET" }
-            );
-            if (requestId !== state.solutionsRequest) {
-              return;
-            }
-            state.solutionCache.set(
-              repository.id,
-              Array.isArray(data.solutions) ? data.solutions : []
-            );
-          } catch (error) {
-            if (requestId !== state.solutionsRequest) {
-              return;
-            }
-            failures.push(`${repository.name}：${error?.message || "读取失败"}`);
-          }
-        })
-      );
-      if (requestId !== state.solutionsRequest) {
-        return;
+    if (!state.solutionCache.has(repositoryId)) {
+      try {
+        const data = await api(
+          `/api/repositories/${repositoryId}/solutions`,
+          { method: "GET" }
+        );
+        if (requestId !== state.solutionsRequest) {
+          return;
+        }
+        state.solutionCache.set(
+          repositoryId,
+          Array.isArray(data.solutions) ? data.solutions : []
+        );
+      } catch (error) {
+        if (requestId !== state.solutionsRequest) {
+          return;
+        }
+        failures.push(error?.message || "读取失败");
       }
+    }
+    if (requestId !== state.solutionsRequest) {
+      return;
     }
 
     state.solutionsLoading = false;
     state.solutionsError = /接口不存在|404/.test(failures[0] || "")
       ? "GitDeck 服务仍是旧版本，缺少解决方案接口。请重新运行 .\\start.cmd 重启服务后再试。"
       : failures.length
-        ? `有 ${failures.length} 个仓库读取失败：${failures
-            .slice(0, 2)
-            .join("；")}${failures.length > 2 ? "…" : ""}`
+        ? `读取当前仓库解决方案失败：${failures[0]}`
         : "";
     if (state.solutionsError) {
       showToast("解决方案读取异常", state.solutionsError, "error");
@@ -1471,50 +1464,31 @@
 
   function buildSolutionCatalog() {
     const catalog = [];
-    for (const repository of state.repositories) {
-      const paths = state.solutionCache.get(repository.id) || [];
-      for (const relative of paths) {
-        catalog.push({
-          key: makeSolutionKey(repository.id, relative),
-          repositoryId: repository.id,
-          repositoryName: repository.name,
-          path: relative,
-          display: `${repository.name}/${relative}`,
-          current: repository.id === state.selectedId
-        });
-      }
+    const repositoryId = state.selectedId;
+    const paths = state.solutionCache.get(repositoryId) || [];
+    for (const relative of paths) {
+      catalog.push({
+        key: makeSolutionKey(repositoryId, relative),
+        repositoryId,
+        path: relative,
+        display: relative,
+        current: true
+      });
     }
-    catalog.sort(
-      (left, right) =>
-        Number(right.current) - Number(left.current) ||
-        left.repositoryName.localeCompare(right.repositoryName, "zh-CN") ||
-        left.path.localeCompare(right.path, "zh-CN")
+    catalog.sort((left, right) =>
+      left.path.localeCompare(right.path, "zh-CN")
     );
     state.solutionCatalog = catalog;
   }
 
-  function refreshSolutionCurrentFlag() {
-    for (const item of state.solutionCatalog) {
-      item.current = item.repositoryId === state.selectedId;
-    }
-  }
-
   function getVisibleSolutions() {
     const keyword = state.solutionSearch.trim().toLowerCase();
-    return state.solutionCatalog.filter((item) => {
-      if (
-        state.solutionScope === "current" &&
-        item.repositoryId !== state.selectedId
-      ) {
-        return false;
-      }
-      if (!keyword) {
-        return true;
-      }
-      return `${item.repositoryName} ${item.path}`
-        .toLowerCase()
-        .includes(keyword);
-    });
+    if (!keyword) {
+      return state.solutionCatalog;
+    }
+    return state.solutionCatalog.filter((item) =>
+      item.path.toLowerCase().includes(keyword)
+    );
   }
 
   function getVisibleEntries(entries) {
@@ -1580,8 +1554,8 @@
       elements.filePreview.innerHTML = `
         <div class="preview-placeholder">
           ${icon("search")}
-          <strong>正在汇总解决方案</strong>
-          <span>正在扫描所有已添加仓库里的 .sln 文件…</span>
+          <strong>正在扫描解决方案</strong>
+          <span>正在扫描当前仓库根目录的 .sln 文件…</span>
         </div>
       `;
       return;
@@ -1615,8 +1589,8 @@
         <strong>${filtered ? "没有匹配的解决方案" : "没有找到 .sln 文件"}</strong>
         <span>${
           filtered
-            ? "换个关键字，或切换到「全部仓库」。"
-            : "已扫描全部已添加仓库的根目录（不递归子目录）；子目录里的 .sln 不会列出。"
+            ? "换个关键字，或点「重新扫描」重试。"
+            : "仅扫描当前仓库根目录第一层（不递归子目录）；子目录里的 .sln 不会列出。"
         }</span>
       </div>
     `;
@@ -1659,7 +1633,7 @@
       return `
         <div class="solution-list-empty">
           ${icon("search")}
-          <span>正在汇总所有仓库根目录的 .sln 文件…</span>
+          <span>正在扫描当前仓库根目录的 .sln 文件…</span>
         </div>
       `;
     }
@@ -1679,8 +1653,8 @@
           <strong>${filtered ? "没有匹配的解决方案" : "没有找到 .sln 文件"}</strong>
           <span>${
             filtered
-              ? "换个关键字，或切换到「全部仓库」。"
-              : "已扫描全部已添加仓库的根目录（不递归子目录）；点「重新扫描」重试。"
+              ? "换个关键字，或点「重新扫描」重试。"
+              : "仅扫描当前仓库根目录第一层（不递归子目录）；点「重新扫描」重试。"
           }</span>
           <button
             type="button"
@@ -1690,23 +1664,17 @@
         </div>
       `;
     }
-    const repositoryCount = new Set(items.map((item) => item.repositoryId)).size;
     const rows = items
       .map((item) => {
         const active = state.selectedFile?.solutionKey === item.key;
         return `
           <button
             type="button"
-            class="solution-row ${active ? "selected" : ""} ${
-              item.current ? "current" : ""
-            }"
+            class="solution-row ${active ? "selected" : ""}"
             data-solution-key="${escapeHtml(item.key)}"
             data-solution-select="${escapeHtml(item.key)}"
-            title="${escapeHtml(
-              `${item.repositoryName}/${item.path}　双击用 Visual Studio 打开`
-            )}"
+            title="${escapeHtml(`${item.path}　双击用 Visual Studio 打开`)}"
           >
-            <span class="solution-repo">${escapeHtml(item.repositoryName)}</span>
             <span class="solution-path">${escapeHtml(item.path)}</span>
             <span class="solution-vs-badge">VS</span>
           </button>
@@ -1716,7 +1684,7 @@
     return `
       <div class="solution-list">
         <div class="solution-list-head">
-          共 ${items.length} 个 · 来自 ${repositoryCount} 个仓库 · 仅仓库根目录第一层 · 双击用 VS 打开
+          当前仓库共 ${items.length} 个 · 仅根目录第一层 · 双击用 VS 打开
         </div>
         ${rows}
       </div>
@@ -1737,13 +1705,6 @@
     ) {
       elements.solutionSearchInput.value = state.solutionSearch;
     }
-    elements.solutionToolbar
-      .querySelectorAll("[data-solution-scope]")
-      .forEach((button) => {
-        const active = button.dataset.solutionScope === state.solutionScope;
-        button.classList.toggle("active", active);
-        button.setAttribute("aria-pressed", String(active));
-      });
   }
 
   function renderFileTree(entries) {
@@ -2464,8 +2425,7 @@
     return Boolean(filePath) && filePath.toLowerCase().endsWith(".sln");
   }
 
-  // target 可以是「当前仓库里的相对路径」，也可以是跨仓库列表里的条目；
-  // 后者带上 repositoryId，才能在不切换当前仓库的情况下打开别的仓库的 .sln。
+  // target 可以是「当前仓库里的相对路径」，也可以是解决方案列表里的条目（带 repositoryId）。
   // 打开 VS 是纯启动动作，刻意不走 performRepoAction：那条路径会把仓库标记为
   // busy（其它 Git 操作进行中就会被静默丢弃），并在成功后重渲染整个详情面板，
   // 既拖慢反馈又会重建 .sln 列表。这里只发一次动作请求并独立反馈结果。
@@ -3430,14 +3390,11 @@
     state.contextHistoryKey = "";
     state.contextHistoryRequest += 1;
     state.fileFilter = "all";
-    // 解决方案是跨仓库的快捷列表，切换仓库不该把它关掉，也不该打断在途的全局扫描。
+    // 解决方案只跟当前仓库走：切换仓库时不关闭模式，立即重建当前仓库的列表。
+    // fetchSolutions 内部会递增 solutionsRequest，让旧仓库的在途扫描失效。
     state.solutionsError = "";
-    refreshSolutionCurrentFlag();
-    if (
-      state.solutionFilter &&
-      !state.solutionCatalog.length &&
-      !state.solutionCache.size
-    ) {
+    state.selectedFile = null;
+    if (state.solutionFilter) {
       fetchSolutions();
     }
     state.selectedFiles.clear();
@@ -3757,20 +3714,12 @@
       return;
     }
 
-    const solutionScope = event.target.closest("[data-solution-scope]");
-    if (solutionScope) {
-      state.solutionScope =
-        solutionScope.dataset.solutionScope === "current" ? "current" : "all";
-      renderChanges(state.detail?.summary);
-      return;
-    }
     if (event.target.closest("[data-solution-rescan]")) {
       fetchSolutions({ force: true });
       return;
     }
     if (event.target.closest("[data-solution-clear-filters]")) {
       state.solutionSearch = "";
-      state.solutionScope = "all";
       renderChanges(state.detail?.summary);
       return;
     }

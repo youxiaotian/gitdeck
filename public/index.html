@@ -472,19 +472,17 @@
                       <input
                         id="solutionSearchInput"
                         type="search"
-                        placeholder="搜索解决方案或仓库…"
+                        placeholder="搜索当前仓库的解决方案…"
                         autocomplete="off"
                         spellcheck="false"
                         aria-label="搜索解决方案"
                       />
                       <div class="solution-toolbar-actions">
-                        <button type="button" data-solution-scope="current">当前仓库</button>
                         <button
                           type="button"
                           data-solution-rescan
-                          title="重新扫描所有仓库根目录第一层的 .sln 文件"
+                          title="重新扫描当前仓库根目录第一层的 .sln 文件"
                         >重新扫描</button>
-                        <button type="button" data-solution-scope="all">全部仓库</button>
                       </div>
                     </div>
                     <div class="batch-selection-bar">

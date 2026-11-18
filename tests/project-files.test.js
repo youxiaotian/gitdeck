@@ -253,7 +253,7 @@ test("扫描结果支持全选 / 反选并拼接展示已选仓库", async () =>
     "长清单要单行省略，不撑破布局");
 });
 
-test("文件列表的 .sln 模式汇总所有仓库的解决方案并支持快速打开", async () => {
+test("文件列表的 .sln 模式只扫描当前仓库的解决方案并支持快速打开", async () => {
   const [app, html, shell, css, actions] = await Promise.all([
     fs.readFile(path.join(ROOT, "public", "app.js"), "utf8"),
     fs.readFile(path.join(ROOT, "public", "index.html"), "utf8"),
@@ -262,7 +262,7 @@ test("文件列表的 .sln 模式汇总所有仓库的解决方案并支持快�
     fs.readFile(path.join(ROOT, "src", "git-actions.js"), "utf8")
   ]);
 
-  // 前端：工具区有 .sln 开关，以及跨仓库列表专用的搜索/范围/重新扫描工具条。
+  // 前端：工具区有 .sln 开关，以及当前仓库专用的搜索/重新扫描工具条。
   assert.match(
     html,
     /data-action="toggle-solution-filter"/,
@@ -270,53 +270,90 @@ test("文件列表的 .sln 模式汇总所有仓库的解决方案并支持快�
   );
   assert.match(html, /id="solutionToolbar"/, "应提供解决方案工具条");
   assert.match(html, /id="solutionSearchInput"/, "应提供解决方案搜索框");
-  assert.match(html, /data-solution-scope="current"/, "应能切到仅当前仓库");
   assert.match(html, /data-solution-rescan/, "应能重新扫描");
+  assert.match(
+    html,
+    /placeholder="搜索当前仓库的解决方案…"/,
+    "搜索框应明确只搜当前仓库"
+  );
+  assert.doesNotMatch(
+    html,
+    /data-solution-scope/,
+    "不应再有「全部仓库 / 当前仓库」范围切换按钮"
+  );
   assert.match(app, /solutionFilter: false,/, "应存在 solutionFilter 状态");
   assert.match(
     app,
     /state\.solutionFilter = !state\.solutionFilter/,
     "点击 .sln 按钮应切换 solutionFilter"
   );
-  // 核心修复：不再只扫当前仓库，而是汇总所有已添加仓库并缓存结果。
-  assert.match(app, /solutionCatalog: \[\]/, "应维护跨仓库解决方案目录");
-  assert.match(app, /solutionScope: "all"/, "默认范围为全部仓库");
+  // 核心：只扫描当前选中仓库，不遍历 state.repositories。
+  assert.match(app, /solutionCatalog: \[\]/, "应维护当前仓库解决方案目录");
+  assert.doesNotMatch(app, /solutionScope:/, "不应再保留跨仓库范围状态");
   assert.match(app, /solutionCache: new Map\(\)/, "应按仓库缓存扫描结果");
-  assert.match(
+  assert.doesNotMatch(
     app,
     /state\.repositories\.filter\(\s*\(repository\) => !state\.solutionCache\.has\(repository\.id\)/,
-    "只扫描尚未缓存的仓库，而不是只看当前选中仓库"
+    "不能再遍历所有仓库"
+  );
+  const fetchBody = app.slice(
+    app.indexOf("async function fetchSolutions("),
+    app.indexOf("function buildSolutionCatalog(")
+  );
+  assert.ok(fetchBody.length > 0, "应存在 fetchSolutions 函数");
+  assert.match(
+    fetchBody,
+    /const repositoryId = state\.selectedId/,
+    "只取当前选中仓库 id"
   );
   assert.match(
-    app,
-    /async function fetchSolutions\(\{ force = false \} = \{\}\)[\s\S]{0,1200}\/api\/repositories\/\$\{repository\.id\}\/solutions/,
-    "应对每个仓库调用 solutions 接口"
+    fetchBody,
+    /\/api\/repositories\/\$\{repositoryId\}\/solutions/,
+    "只对当前仓库调用 solutions 接口"
   );
-  assert.match(app, /function buildSolutionCatalog\(/, "应构建跨仓库目录");
-  assert.match(app, /function getVisibleSolutions\(/, "应按范围与关键字过滤");
+  assert.doesNotMatch(
+    fetchBody,
+    /state\.repositories/,
+    "扫描过程不得触碰其它仓库"
+  );
+  assert.doesNotMatch(fetchBody, /index \+= 4/, "不应再为跨仓库扫描做分批并发");
+  assert.doesNotMatch(fetchBody, /batch\.map/, "不应再批量请求多个仓库");
+  assert.match(app, /function buildSolutionCatalog\(/, "应构建当前仓库目录");
+  assert.match(app, /function getVisibleSolutions\(/, "应按关键字过滤");
   assert.match(app, /function renderSolutionList\(/, "应渲染独立的解决方案列表");
   assert.match(app, /function updateSolutionToolbar\(/, "应同步工具条状态");
   assert.match(app, /data-solution-select=/, "列表项应可单击选中");
-  assert.match(app, /data-solution-key=/, "列表项应携带唯一键（跨仓库可能同名）");
+  assert.match(app, /data-solution-key=/, "列表项应携带唯一键");
   assert.match(
     app,
     /elements\.changesView\.classList\.toggle\([\s\S]{0,80}"solution-mode"/,
     "解决方案模式应切换 solution-mode 类以隐藏暂存勾选"
   );
-  // 防回归：不能回到「只扫当前仓库、空了就说目录下没有 .sln」的旧实现。
-  assert.doesNotMatch(
-    app,
-    /state\.solutions\.includes\(/,
-    "不应再有只服务当前仓库的 solutions 数组"
+  // 切换仓库：不关闭模式，立即重建当前仓库列表，并让旧仓库在途扫描失效。
+  const switchBody = app.slice(
+    app.indexOf("async function selectRepository("),
+    app.indexOf("async function loadRepositoryDetail(")
   );
+  assert.match(
+    switchBody,
+    /if \(state\.solutionFilter\) \{[\s\S]{0,60}fetchSolutions\(\)/,
+    "切换仓库必须重新扫描当前仓库"
+  );
+  assert.doesNotMatch(switchBody, /refreshSolutionCurrentFlag/, "不应再有跨仓库「当前」标记");
+  // 防回归：不能把「当前仓库没有」误报成「目录下没有 .sln」。
   assert.doesNotMatch(
     app,
     /目录下没有 \.sln 文件/,
     "空态不能把「当前仓库没有」误报成「目录下没有」"
   );
-  assert.match(app, /没有找到 \.sln 文件/, "空态应说明已扫描全部仓库");
+  assert.match(app, /没有找到 \.sln 文件/, "空态应说明只扫了当前仓库");
+  assert.match(
+    app,
+    /仅扫描当前仓库根目录第一层/,
+    "空态与列表头应明确当前仓库与根目录第一层范围"
+  );
 
-  // 双击或预览区按钮用 VS 打开：必须带上目标仓库 id，不能误用当前仓库。
+  // 双击或预览区按钮用 VS 打开：条目带当前仓库 id，动作发到正确仓库。
   assert.match(app, /elements\.fileGroups\.addEventListener\("dblclick"/, "应绑定文件列表双击事件");
   assert.match(
     app,
@@ -371,7 +408,7 @@ test("文件列表的 .sln 模式汇总所有仓库的解决方案并支持快�
   assert.match(
     app,
     /item\?\.repositoryId \|\| state\.selectedId/,
-    "跨仓库条目应携带 repositoryId"
+    "打开动作应携带条目所属仓库 id"
   );
   assert.match(
     app,
@@ -461,10 +498,11 @@ test("文件列表的 .sln 模式汇总所有仓库的解决方案并支持快�
   assert.match(shell, /function openVisualStudio\(/, "shell 应导出 openVisualStudio");
   assert.match(shell, /module\.exports = \{[\s\S]*openVisualStudio/, "openVisualStudio 应被导出");
 
-  // 样式：过滤按钮激活态、跨仓库工具条与列表、普通 .sln 行标记。
+  // 样式：过滤按钮激活态、当前仓库工具条与列表、普通 .sln 行标记。
   assert.match(css, /\.solution-filter-toggle \.solution-badge \{/);
-  assert.match(css, /\.solution-toolbar \{/, "应有搜索/范围/重新扫描工具条样式");
-  assert.match(css, /\.solution-row \{/, "应有跨仓库解决方案列表样式");
+  assert.match(css, /\.solution-toolbar \{/, "应有搜索/重新扫描工具条样式");
+  assert.match(css, /\.solution-row \{/, "应有解决方案列表样式");
+  assert.doesNotMatch(css, /\.solution-repo \{/, "不应再有跨仓库的仓库名列样式");
   assert.match(css, /\.solution-list-empty \{/, "空态应可操作而不是死胡同");
   assert.match(css, /\.solution-file \.tree-file-open::after/, "普通文件列表里的 .sln 仍应有 VS 标记");
 });

@@ -56,7 +56,7 @@
 | 常用目录移除确认层 | `#directoryConfirmBackdrop`（`role="alertdialog"`）、`#directoryConfirmMessage`（含 `code` 完整路径）、`.directory-confirm-note`、`[data-directory-action="favorite-remove-cancel\|favorite-remove-confirm"]` |
 | 扫描结果选择条 | `.scan-selection-bar`、`#scanSelectionSummary`、`[data-modal-action="scan-select-all\|scan-invert-selection"]`、`input[name="scan-repository"]` |
 | 右键菜单 | `#contextMenu`、`.context-menu-wide`、`button[data-menu-action]`、`.context-menu button.primary`、`button[disabled]` |
-| .sln 解决方案模式 | `#solutionFilterToggle`、`#solutionToolbar`、`#solutionSearchInput`、`[data-solution-scope]`、`[data-solution-rescan]`、`[data-solution-select]`、`[data-solution-key]`、`[data-solution-clear-filters]`、`.solution-row` |
+| .sln 解决方案模式 | `#solutionFilterToggle`、`#solutionToolbar`、`#solutionSearchInput`、`[data-solution-rescan]`、`[data-solution-select]`、`[data-solution-key]`、`[data-solution-clear-filters]`、`.solution-row` |
 | 提交差异弹窗 | `#modalPanel.modal-wide`、`pre.commit-patch` |
 | 历史引用表单 | `#historyRefName`、`#historySwitchToRef`、`#historyTagMessage`、`[data-modal-action="create-history-ref"]` |
 | 提示 | `#toastRegion`、`.toast.has-detail`（多行错误详情：保留换行、可滚动、停留 20 秒；`.toast-region:has(.toast.has-detail)` 加宽到 560px） |
@@ -157,7 +157,7 @@ render()
 - `data-directory-action`
 - `data-menu-action`（`#contextMenu` 内的点击委托 `handleContextMenuClick()`）
 - `data-modal-action="create-history-ref"`（在指定提交创建分支/标签）
-- `.sln` 模式：开启按钮走 `data-action="toggle-solution-filter"`；列表用 `data-solution-select` / `data-solution-key` 单选与双击打开（携带目标仓库 id）；搜索框 `input` 事件、范围与重新扫描按钮走 `data-solution-*` 委托；跨仓库结果存 `state.solutionCatalog` / `solutionCache`，切换仓库不关闭模式；后端 `listSolutions()` 只读仓库根目录第一层，不递归子目录，列表头与空态都会标明范围。
+- `.sln` 模式：开启按钮走 `data-action="toggle-solution-filter"`；列表用 `data-solution-select` / `data-solution-key` 单选与双击打开（携带当前仓库 id）；搜索框 `input` 事件与重新扫描按钮走 `data-solution-*` 委托；只扫描当前选中仓库，结果存 `state.solutionCatalog` / `solutionCache`，切换仓库不关闭模式但会重建当前仓库列表；后端 `listSolutions()` 只读仓库根目录第一层，不递归子目录，列表头与空态都会标明范围。
 - `.sln` 双击约定：单击 `[data-solution-select]` 只走 `selectSolutionItem()`（增量切 `.selected` + 重建右侧 `renderSolutionPreview()`），**绝不重建列表 DOM**；否则浏览器不会派发 `dblclick`，表现为双击没反应。打开由 `requestOpenSolution()` 统一处理，`dblclick` 与第二次 `click(detail>=2)` 都会进入，靠 800ms 去重只发一次 `openVisualStudio` 动作请求。
 
 右键事件由 `document` 上的 `contextmenu` 监听统一处理：命中 `[data-open-repo]` 打开仓库菜单；只有命中 `.context-history-decoration` 且能找到所属 `.context-history-row` 时才 `preventDefault()` 并打开引用菜单。历史行其它位置不拦截，保留浏览器默认菜单。新增按钮优先接入该事件体系，除非它需要独立持久状态或特殊键盘行为。

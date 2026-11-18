@@ -79,11 +79,11 @@
 - 变更文件按真实目录层级显示。
 - 可在文件夹树视图和带完整路径的平铺列表之间切换。
 - 支持全部、未暂存、已暂存、未跟踪筛选。
-- 文件列表工具区的 `.sln` 按钮开启后进入「解决方案」模式：与 Git 状态完全无关，**一次汇总所有已添加仓库根目录第一层**的 `.sln`（含未发生改动、已提交的文件；**不递归子目录**，避免大仓库刷新卡顿），文件列表变成带仓库名的快捷列表；状态筛选条与批量暂存勾选隐藏。关闭后恢复普通 Git 变更视图。
-- 列表顶部提供搜索框（按仓库名/路径过滤）、「全部仓库 / 当前仓库」范围切换与「重新扫描」。扫描结果按仓库缓存在内存：切换仓库、搜索、切范围都不会重复读磁盘；切换仓库也不会关闭该模式，只更新「当前仓库」标记。
-- 单击选中后右侧预览显示仓库与相对路径；**双击列表项**或点击「用 Visual Studio 打开」会按该解决方案所属的仓库直接打开，不必先切换仓库。
+- 文件列表工具区的 `.sln` 按钮开启后进入「解决方案」模式：与 Git 状态完全无关，**只扫描当前选中仓库根目录第一层**的 `.sln`（含未发生改动、已提交的文件；**不递归子目录**，避免大仓库刷新卡顿），文件列表变成该仓库的 `.sln` 快捷列表；状态筛选条与批量暂存勾选隐藏。关闭后恢复普通 Git 变更视图。
+- 列表顶部提供搜索框（按路径过滤）与「重新扫描」。扫描结果按仓库 id 缓存在内存：切回已扫过的仓库、搜索都不会重复读磁盘；切换仓库时不关闭该模式，而是立即重建当前仓库的列表（未扫过则扫描）。
+- 单击选中后右侧预览显示仓库与相对路径；**双击列表项**或点击「用 Visual Studio 打开」直接打开该解决方案。
 - 双击链路专门防「点了没反应」：单击只增量切换选中态（**不重建列表 DOM**，否则浏览器不会把它判定为同一元素连续两次点击，`dblclick` 根本不派发）；真实双击由 `dblclick` 与第二次 `click(detail=2)` 双通道触发并短时去重。打开前即时提示「正在启动 Visual Studio」，失败明确报错；打开请求不进入通用 Git 动作队列，避免被其它仓库操作的 busy 锁静默丢弃或触发整页重渲染。
-- 空态不再把「当前仓库没有」误报成「目录下没有 .sln 文件」：区分「没有匹配结果」（一键清空筛选）与「所有仓库都没扫到 .sln」（重新扫描）；接口失败显示明确原因，旧服务缺少接口时提示重新运行 `start.cmd`。
+- 空态不再把「当前仓库没有」误报成「目录下没有 .sln 文件」：区分「没有匹配结果」（一键清空筛选）与「当前仓库没扫到 .sln」（重新扫描）；接口失败显示明确原因，旧服务缺少接口时提示重新运行 `start.cmd`。
 - 点击文件立即显示 Diff。
 - Diff 行内变动对齐 TortoiseGitMerge 的 inline diff：默认 **word-wise（按整词）**，把行切成标识符 / 数字 / 汉字串 / 空白 / 标点后做词级 LCS，改一个字符时整个词一起高亮，不拆成一堆零碎字符。配对的修改行未变部分改用中性的 modified 底色，只有变化片段用删除侧深红、新增侧深绿，不会在整行红/绿底上再叠一层深色。变更块里的 `-` / `+` 行按顺序配对（对应乌龟两栏里同一行的左右两侧），相似度太低、整行重写、超过 3000 字符的行或超大变更块退回行级着色。主预览区与提交改动 Diff 弹窗共用同一渲染。
 - 状态徽标使用颜色区分：新增/未跟踪绿色，删除红色，修改/重命名蓝色。
@@ -92,11 +92,11 @@
 
 - `collectChangedEntries()`
 - `renderFileTree()`、`renderTreeNode()`、`renderFlatFileList()`
-- `updateFileViewToggle()`（同时切换 `solution-mode` 类）、`getVisibleEntries()`（解决方案模式返回汇总结果，普通模式按状态筛选）
-- `fetchSolutions({ force })`（并发 4 个扫所有仓库、按 `state.solutionCache` 缓存）、`buildSolutionCatalog()`、`refreshSolutionCurrentFlag()`、`getVisibleSolutions()`、`makeSolutionKey()` / `findSolutionByKey()`
+- `updateFileViewToggle()`（同时切换 `solution-mode` 类）、`getVisibleEntries()`（解决方案模式返回当前仓库结果，普通模式按状态筛选）
+- `fetchSolutions({ force })`（只请求当前选中仓库的 solutions 接口、按 `state.solutionCache` 缓存）、`buildSolutionCatalog()`、`getVisibleSolutions()`、`makeSolutionKey()` / `findSolutionByKey()`
 - `renderSolutionView()`（独立视图）、`renderSolutionList()`、`renderSolutionPreview()`（只重建右侧预览）、`updateSolutionToolbar()`、`toSolutionEntry()`、`resolveFileEntry()`
-- `selectSolutionItem()`（增量选中）、`requestOpenSolution()`（双击双通道 + 去重）、`isSolutionFile()`、`openInVisualStudio(target)`（独立发动作请求并自行反馈，支持带 `repositoryId` 的跨仓库条目；`dblclick` 监听 + 预览区 `openSolution` 动作）
-- DOM：`#solutionToolbar`、`#solutionSearchInput`、`[data-solution-scope]`、`[data-solution-rescan]`、`[data-solution-select]`、`[data-solution-key]`、`[data-solution-clear-filters]`
+- `selectSolutionItem()`（增量选中）、`requestOpenSolution()`（双击双通道 + 去重）、`isSolutionFile()`、`openInVisualStudio(target)`（独立发动作请求并自行反馈，条目携带当前仓库 `repositoryId`；`dblclick` 监听 + 预览区 `openSolution` 动作）
+- DOM：`#solutionToolbar`、`#solutionSearchInput`、`[data-solution-rescan]`、`[data-solution-select]`、`[data-solution-key]`、`[data-solution-clear-filters]`
 - 后端：`directories.listSolutions()`（只读仓库根目录第一层、不递归子目录、返回文件名）、`shell.openVisualStudio()`（用 `vswhere.exe` 定位 `devenv.exe`，回退常见版本目录）、`git-actions` 的 `openVisualStudio` 动作（经 `validateRepositoryPath` 校验路径在仓库内）、路由 `GET /api/repositories/:id/solutions`
 - `fileStatus()`
 - `getPreviewKey()`、`loadFilePreview()`、`renderDiff()`、`diffLineKind()`、`buildInlineMarks()`、`tokenizeDiffLine()`、`inlineDiffSegments()`、`diffLineSimilarity()`、`diffTokens()`

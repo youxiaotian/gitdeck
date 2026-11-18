@@ -2,6 +2,19 @@
 
 本文件记录已经实现且用户可感知的迭代。新记录放在顶部；复杂功能可以在 `docs/features/` 下新增详细记录。
 
+## 2026-11-18 - .sln 列表改为只扫描当前选中仓库
+
+- 用户反馈：选中 `AgisoCodes` 后点 `.sln` 按钮，列表却列出 93 个来自 12 个仓库的解决方案（截图红箭头指向「全部仓库」）。用户要求只扫描当前选中仓库内的 `.sln`，不要扫全部仓库。
+- 根因：`.sln` 模式在 2026-11-09 被改成跨仓库汇总——默认 `state.solutionScope = "all"`，`fetchSolutions()` 遍历 `state.repositories` 并发请求每个仓库的 `/solutions`，再靠范围按钮过滤。当前仓库只是列表里带「当前」标记的一项，并非扫描边界。
+- 这次返工要保留此前几轮修好的东西，不能一起回退：① 接口 404 → 明确提示重新运行 `start.cmd`，不渲染成「目录下没有 .sln」；② 单击只增量切 `.selected`，绝不重建列表 DOM（否则浏览器不派发 `dblclick`）；③ `listSolutions()` 只读仓库根目录第一层、不递归子目录；④ 打开动作独立发请求、不走 busy 队列。
+- 改动（纯前端 `public/app.js` / `index.html` / `styles.css`，接口与数据文件不变）：
+  - `fetchSolutions()` 只取 `state.selectedId`，只请求`/api/repositories/${repositoryId}/solutions` 一条；删掉 4 个一批的遍历并发与「全部仓库」失败聚合，错误文案改为「读取当前仓库解决方案失败」。缓存仍按仓库 id（`solutionCache.delete(id)` 只清当前仓库）。
+  - 删除跨仓库范围状态与 UI：`solutionScope`、`refreshSolutionCurrentFlag()`、`[data-solution-scope]` 按钮、仓库名标签列（含 `.solution-repo` CSS）；`getVisibleSolutions()` 只按路径关键字过滤。
+  - `buildSolutionCatalog()` 只从当前仓库缓存构建，`display` 改为纯相对路径；列表头改为「当前仓库共 N 个 · 仅根目录第一层」，搜索框占位改为「搜索当前仓库的解决方案…」，加载/空态文案同步去掉「所有仓库 / 全部仓库」。
+  - `selectRepository()` 切仓库时若 `.sln` 模式开着立即 `fetchSolutions()`：递增的 `solutionsRequest` 让旧仓库在途扫描失效，缓存命中则直接重建列表，不重复读盘。
+- 验证：`node --check public/app.js`、`node --test` 78/78、`node tools/check-docs.js`。`tests/project-files.test.js` 的 `.sln` 用例从「汇总所有仓库」改写为「只请求当前仓库 / 无范围按钮 / 切仓库重扫 / 不遍历 state.repositories」，并保留错误态、双击不重建 DOM、第一层扫描等防回归断言。
+- 生效：只改 `public/`，按 F5 即可；不需要重启后端。
+
 ## 2026-11-16 - 常用目录移除改为二次确认
 
 - 用户反馈：常用目录条目的 × 太容易误点，要求「删除的时候加弹窗提醒」「确认后再删除」。

@@ -21,7 +21,7 @@ node --test
 - 目录选择器的 passive 滚动监听、无重复 DOM 写入、重绘隔离，以及「无后台自动抓取 / 无前端定时刷新」的防回归断言；
 - 多选批量添加：只在添加仓库启用、切换目录不清空选择集、关闭时清空、增量更新不重建列表、批量上限与失败项保留；
 - 扫描结果的全选 / 反选入口、仓库名拼接展示、悬停完整路径、0 选中禁用添加按钮、勾选增量更新不重建结果列表；
-- `.sln` 解决方案模式：并发汇总所有仓库并按仓库缓存、范围/关键字过滤、搜索与范围工具条、重新扫描、空态可恢复、双击按条目所属 `repositoryId` 打开、`GET solutions` 只返回根目录第一层（不递归子目录）与 `openVisualStudio` 的后端契约，以及「只扫当前仓库」旧实现的防回归断言；单击选中不重建列表 DOM（`selectSolutionItem` 内不得出现 `renderChanges` / `fileGroups.innerHTML`）、双击双通道与去重、打开不走 `performRepoAction` busy 队列、即时反馈与失败提示；
+- `.sln` 解决方案模式：只请求当前选中仓库的 `GET solutions` 并按仓库 id 缓存、切换仓库重建列表、按路径关键字过滤、搜索与重新扫描工具条、无「全部仓库」范围按钮、空态可恢复、双击按条目所属 `repositoryId` 打开、`GET solutions` 只返回根目录第一层（不递归子目录）与 `openVisualStudio` 的后端契约，以及「遍历所有仓库」旧实现的防回归断言；单击选中不重建列表 DOM（`selectSolutionItem` 内不得出现 `renderChanges` / `fileGroups.innerHTML`）、双击双通道与去重、打开不走 `performRepoAction` busy 队列、即时反馈与失败提示；
 - Diff 行内高亮：两处入口共用 `renderDiff()`、`buildInlineMarks()` / `inlineDiffSegments()` 不得退回整行输出、CSS 提供 `.diff-inline-del` / `.diff-inline-add` 与 `.diff-line.added.inline` 中性底色；用 `new Function` 加载真实源码做行为断言（word-wise：`createSaltedMD5 → createSaltedSHA` 整词高亮、汉字作为一个词、上下文行无 mark、HTML 转义、整行重写 / 超 3000 字符 / 超大块退回行级）；
 - 提交历史分支标签右键菜单：历史行 `data-commit-hash` 与徽标 `data-ref*` 数据通道、两类菜单共用渲染器与按上下文分发、只有命中徽标才拦截右键（不存在 `openCommitMenu` / `type: "commit"`）、`switch-ref` 主操作走 `checkoutRef`、远端跟踪分支与 `origin/HEAD` 解析、引用级动作登记及提交级动作（`cherryPick` 等）已移除、剪贴板回退、`GET commit` 三种比较模式与根提交回退、宽菜单样式与「菜单内部滚动不误关」守卫。
 - `index.lock` 默认逻辑的源码约束：`src/index-lock.js` 不得注册任何定时器或后台巡检、`server.js` 常驻路径不得调用恢复逻辑、用 `FileShare.None` 独占判定、只处理 Git 目录内的锁、`probe.held` 判断必须排在 `fs.unlink` 之前、`runGit()` 只重试一次、多行错误 toast 保留换行且不被 3 行截断；
