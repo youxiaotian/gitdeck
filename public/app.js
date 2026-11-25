@@ -3879,6 +3879,49 @@
         return;
       }
 
+      // 每个候选固定拆成四列（分支 / 创建者·时间 / 合并判定 / 远端处理），
+      // 标签与说明各自竖排在所属列里。这样跨仓库、跨分支逐行横向比对时，
+      // 同类信息永远落在同一竖线上，不会因为文案长短互相挤错位。
+      const renderCleanupRow = (item) => {
+        const label =
+          item.creatorLabel || item.creator || item.creatorEmail || "";
+        const [creatorWho, creatorWhen] = label.split(" · ");
+        const forced = item.mergedBy === "equivalent";
+        let remoteTag = "仅删本地";
+        let remoteNote = "无远端跟踪分支";
+        if (item.deleteRemote) {
+          remoteTag = "同时删远端";
+          remoteNote = item.remoteTarget
+            ? `${item.remoteTarget.remote}/${item.remoteTarget.branch}`
+            : "";
+        } else if (item.upstreamIsBase) {
+          remoteNote = `upstream 指向 ${item.upstream || "master"}`;
+        } else if (!item.remoteTarget) {
+          remoteNote = item.upstream
+            ? `远端无 ${item.upstream}`
+            : "无远端跟踪分支";
+        } else if (!item.identityMatch) {
+          remoteNote = "创建者与当前身份不一致";
+        } else {
+          remoteNote = "远端未合并到 master";
+        }
+        return `<li class="cleanup-row">
+          <div class="cleanup-cell cleanup-cell-branch"><code>${escapeHtml(item.name)}</code></div>
+          <div class="cleanup-cell">
+            <span class="cleanup-strong">${escapeHtml(creatorWho || "创建者未知")}</span>
+            ${creatorWhen ? `<span class="cleanup-sub">${escapeHtml(creatorWhen)}</span>` : ""}
+          </div>
+          <div class="cleanup-cell">
+            <span class="cleanup-tag ${forced ? "cleanup-tag-force" : "cleanup-tag-merge"}">${forced ? "等价合并" : "普通合并"}</span>
+            <span class="cleanup-sub">${forced ? "补丁已在 master · -D" : "git branch -d"}</span>
+          </div>
+          <div class="cleanup-cell">
+            <span class="cleanup-tag ${item.deleteRemote ? "cleanup-tag-remote" : "cleanup-tag-local"}">${remoteTag}</span>
+            <span class="cleanup-sub">${escapeHtml(remoteNote)}</span>
+          </div>
+        </li>`;
+      };
+
       // 身份块放在滚动容器之外：滚动仓库列表时它固定不动，方便逐条核对。
       const bodyExtra = `
         ${identityBlock}
@@ -3894,24 +3937,19 @@
                 : "，没有可清理的远端分支"
             }。
           </p>
+          <div class="cleanup-legend" aria-hidden="true">
+            <span>分支</span>
+            <span>创建者 / 时间</span>
+            <span>合并判定</span>
+            <span>远端处理</span>
+          </div>
           ${withCandidates
             .map(
               ({ repository, cleanup }) => `
                 <div class="cleanup-preview-repo">
                   <div class="cleanup-preview-repo-name">${escapeHtml(repository.name)}</div>
-                  <ul>
-                    ${cleanup.candidates
-                      .map(
-                        (item) => `<li>
-                          <code>${escapeHtml(item.name)}</code>
-                          <span class="cleanup-preview-meta">
-                            ${escapeHtml(item.creatorLabel || item.creator || item.creatorEmail || "创建者未知")}
-                            ${item.mergedBy === "equivalent" ? '<span class="cleanup-preview-badge">squash/cherry-pick 等价合并 · 用 -D 删除</span>' : ""}
-                            ${item.deleteRemote ? " · 同时清理远端" : item.upstreamIsBase ? " · upstream 指向 master，仅删本地" : !item.remoteTarget ? " · 无远端跟踪分支，仅删本地" : !item.identityMatch ? " · 创建者与当前身份不一致，仅删本地" : " · 远端未合并到 master，仅删本地"}
-                          </span>
-                        </li>`
-                      )
-                      .join("")}
+                  <ul class="cleanup-rows">
+                    ${cleanup.candidates.map(renderCleanupRow).join("")}
                   </ul>
                 </div>`
             )
@@ -3929,6 +3967,8 @@
         confirmLabel: `确认清理 ${localCount} 个分支`,
         danger: true,
         bodyExtra,
+        // 四列对照表需要横向空间，用比普通宽弹窗更宽的一档。
+        extraWide: true,
         onConfirm: () =>
           executeBulkAction("cleanMergedBranches", ids, {
             summarize: ({ succeeded, failures, total }) => {
@@ -7835,11 +7875,13 @@
     confirmLabel,
     danger = false,
     bodyExtra = "",
+    extraWide = false,
     onConfirm
   }) {
     openModal({
       eyebrow,
       title,
+      extraWide,
       body: `
         <p class="confirm-copy">${message}</p>
         ${
@@ -7872,7 +7914,7 @@
     });
   }
 
-  function openModal({ eyebrow, title, body, footer, wide = false }) {
+  function openModal({ eyebrow, title, body, footer, wide = false, extraWide = false }) {
     state.previousFocus = document.activeElement;
     state.modalAction = null;
     elements.modalEyebrow.textContent = eyebrow || "";
@@ -7880,6 +7922,7 @@
     elements.modalBody.innerHTML = body || "";
     elements.modalFooter.innerHTML = footer || "";
     elements.modalPanel.classList.toggle("modal-wide", wide);
+    elements.modalPanel.classList.toggle("modal-extra-wide", extraWide);
     elements.modalBackdrop.hidden = false;
     document.body.classList.add("modal-open");
     window.requestAnimationFrame(() => {

@@ -248,7 +248,7 @@ render()
 ## 顶栏「清理已合并」
 
 - 点击 `#cleanMergedButton` 先对所有仓库发 `previewMergedCleanup`（只读），每批 4 个并显示「扫描中 N/M」；不发后台轮询。
-- 汇总后在危险确认框列出当前 Git 身份（按仓库去重，显示适用的仓库范围）、身份判断说明，以及每个仓库的候选分支、创建者与「是否同时清理远端」；身份块放在候选列表滚动容器之外并 `position: sticky` 固定，滚动仓库列表时不会被带走，方便逐条核对创建者与身份；创建者时间由后端 `creatorLabel` 转为北京时间（`YYYY-MM-DD HH:mm:ss 北京时间`），不展示 Unix 时间戳；`mergedBy === "equivalent"` 的候选额外带 `.cleanup-preview-badge` 徽标「squash/cherry-pick 等价合并 · 用 -D 删除」，`upstreamIsBase` 的候选显示「upstream 指向 master，仅删本地」；无候选时 toast 说明原因（没有 master / 扫描失败）。
+- 汇总后在危险确认框（`showConfirm({ extraWide: true })` → `.modal-extra-wide`，宽 1120px）列出当前 Git 身份（按仓库去重，显示适用的仓库范围）、身份判断说明，以及每个仓库的候选分支。候选用四列固定栅格逐行对照：分支 / 创建者·时间 / 合并判定 / 远端处理；`.cleanup-legend` 是跟着滚动的列标题，`.cleanup-row` 的四个 `.cleanup-cell` 共用同一套 `grid-template-columns`，所以跨仓库同类信息始终落在同一竖线。创建者时间由后端 `creatorLabel` 转为北京时间（`YYYY-MM-DD HH:mm:ss 北京时间`），不展示 Unix 时间戳；「合并判定」列用 `.cleanup-tag-merge`（普通合并 / git branch -d）或 `.cleanup-tag-force`（等价合并 / 补丁已在 master · -D）标出，「远端处理」列用 `.cleanup-tag-remote`（同时删远端 + `origin/<branch>`）或 `.cleanup-tag-local`（仅删本地 + 具体原因：upstream 指向 master / 远端无 origin/xxx / 创建者与当前身份不一致 / 远端未合并到 master）。窗口窄于 860px 时 `.cleanup-legend` 隐藏、`.cleanup-row` 退回逐格堆叠。身份块 `.cleanup-identity` 放在候选列表滚动容器之外并 `position: sticky` 固定，滚动仓库列表时不会被带走。无候选时 toast 说明原因（没有 master / 扫描失败）。
 - 身份判断说明与后端一致：优先不区分大小写比较 `%(creator)` 邮箱与 `user.email`，仓库未配 `user.email` 时才比较创建者姓名与 `user.name`；不匹配或识别不出创建者只删本地。
 - 只有点确认才调 `executeBulkAction("cleanMergedBranches", ids)`，仍按 4 个一批限流；toast 汇总删除的本地/远端数量与 warnings。
 - 服务端执行时重新扫描，前端预览结果只用于展示，绝不作为删除依据。

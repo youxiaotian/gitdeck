@@ -4322,6 +4322,12 @@ body.modal-open {
   width: min(980px, 100%);
 }
 
+/* 需要横向对照表/多列数据时用更宽的一档。 */
+.modal-panel.modal-extra-wide {
+  width: min(1120px, 100%);
+  max-height: min(86vh, 840px);
+}
+
 .directory-picker-panel {
   width: min(760px, 100%);
 }
@@ -5037,18 +5043,21 @@ body.modal-open {
   margin-top: 1px;
 }
 
+/* 滚动容器左右不留 padding：列标题与候选行都占满整宽，栅格宽度才完全一致，
+   sticky 的列标题才能整幅盖住下面滚过的行。左右留白改由各条内容自己带。 */
 .cleanup-preview {
-  max-height: 42vh;
+  max-height: 46vh;
   overflow: auto;
   margin-top: 8px;
-  padding: 10px 12px;
+  padding: 0 0 4px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: #faf9f5;
 }
 
 .cleanup-preview-summary {
-  margin: 0 0 8px;
+  margin: 9px 0 8px;
+  padding: 0 12px;
   color: var(--ink-soft);
   font-size: 11px;
   line-height: 1.6;
@@ -5058,6 +5067,36 @@ body.modal-open {
   color: var(--ink);
 }
 
+/* 四列固定对齐：分支 / 创建者·时间 / 合并判定 / 远端处理。
+   列标题与每一行共用同一套栅格与同宽容器，标签与说明各自竖排，
+   跨仓库逐行比对时同类信息永远落在同一竖线上。 */
+.cleanup-legend,
+.cleanup-row {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1.35fr)
+    minmax(0, 1.3fr)
+    minmax(0, 0.8fr)
+    minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.cleanup-legend {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0 0 4px;
+  padding: 5px 12px 6px;
+  border-bottom: 1px solid #e8e6df;
+  background: #faf9f5;
+  box-shadow: 0 6px 8px -6px rgba(16, 27, 23, 0.18);
+  color: var(--ink-muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
 .cleanup-preview-repo + .cleanup-preview-repo {
   margin-top: 8px;
   padding-top: 8px;
@@ -5065,47 +5104,112 @@ body.modal-open {
 }
 
 .cleanup-preview-repo-name {
+  padding: 0 12px;
   color: var(--ink);
   font-size: 11px;
   font-weight: 700;
 }
 
-.cleanup-preview-repo ul {
-  margin: 4px 0 0;
-  padding-left: 18px;
+.cleanup-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.cleanup-preview-repo li {
-  margin: 2px 0;
+.cleanup-row {
+  padding: 5px 12px;
+  border-top: 1px solid #eeebe3;
   font-size: 11px;
-  line-height: 1.5;
+  line-height: 1.45;
 }
 
-.cleanup-preview-repo code {
+.cleanup-rows > .cleanup-row:first-child {
+  border-top: none;
+}
+
+.cleanup-cell {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cleanup-cell-branch code {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
-.cleanup-preview-meta {
+.cleanup-strong {
+  color: var(--ink);
+  font-size: 10px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.cleanup-sub {
   color: var(--ink-muted);
   font-size: 10px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
-.cleanup-preview-badge {
-  display: inline-block;
-  margin-left: 5px;
-  padding: 0 5px;
-  border: 1px solid #dcc9a4;
+.cleanup-tag {
+  align-self: flex-start;
+  padding: 0 7px;
+  border: 1px solid #d8d3c6;
   border-radius: 999px;
+  background: #f2efe6;
+  color: var(--ink-soft);
+  font-size: 10px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.cleanup-tag-force {
+  border-color: #dcc9a4;
   background: #fdf5e4;
   color: #7f5716;
-  font-size: 9px;
-  line-height: 15px;
-  white-space: nowrap;
+}
+
+.cleanup-tag-remote {
+  border-color: #b9d3c3;
+  background: #eef7f1;
+  color: #2c6b47;
+}
+
+.cleanup-tag-local {
+  border-color: #ddd8ca;
+  background: #f4f2ea;
+  color: #6b6656;
+}
+
+/* 窗口窄到放不下四列时退回堆叠：标签与说明同行排列，靠标签本身区分语义。 */
+@media (max-width: 860px) {
+  .cleanup-legend {
+    display: none;
+  }
+
+  .cleanup-row {
+    display: block;
+  }
+
+  .cleanup-cell {
+    flex-flow: row wrap;
+    align-items: baseline;
+    gap: 6px;
+    margin-top: 3px;
+  }
+
+  .cleanup-cell-branch {
+    margin-top: 0;
+  }
 }
 
 .cleanup-preview-warning {
   margin: 8px 0 0;
+  padding: 0 12px;
   color: var(--red);
   font-size: 10px;
   line-height: 1.5;

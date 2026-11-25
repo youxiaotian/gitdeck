@@ -178,20 +178,20 @@
 
 **用户行为**
 
-- 顶栏「清理已合并」按钮先只读扫描**所有已添加仓库**，弹窗按仓库列出候选分支、创建者，以及是否会被同时清理远端；创建者时间固定显示为北京时间（`YYYY-MM-DD HH:mm:ss 北京时间`），不显示 Unix 时间戳；只有点确认才真正删除。
+- 顶栏「清理已合并」按钮先只读扫描**所有已添加仓库**，弹窗按仓库列出候选分支，用四列固定对齐的方式展示：分支 / 创建者·时间 / 合并判定 / 远端处理。四列在 `.modal-extra-wide` 弹窗里横向对照，跨仓库逐行比对时同类信息始终落在同一竖线上；创建者时间固定显示为北京时间（`YYYY-MM-DD HH:mm:ss 北京时间`），不显示 Unix 时间戳；只有点确认才真正删除。
 - 只认本地 `master`：仓库没有 master 就整仓跳过，不用 `main` 顶替；当前检出分支和 master 本身永不删除。
 - 候选包含两类已合并分支，未真正合并的一律不出现：
-  - **祖先合并**：`git for-each-ref --merged=master` 认定 master 的祖先，走 `git branch -d`，由 Git 再校验一次；
-  - **等价合并**（squash / cherry-pick / rebase）：不是 master 的祖先，但 `git cherry master <branch>` 逐条返回等价，说明每个独有提交的补丁都已在 master 中。这类 Git 的 `-d` 必然拒绝，只在通过该校验后对这批名单使用 `-D`，预览里用「squash/cherry-pick 等价合并 · 用 -D 删除」徽标标出。
+  - **祖先合并**：`git for-each-ref --merged=master` 认定 master 的祖先，走 `git branch -d`，由 Git 再校验一次；预览「合并判定」列显示「普通合并 / git branch -d」；
+  - **等价合并**（squash / cherry-pick / rebase）：不是 master 的祖先，但 `git cherry master <branch>` 逐条返回等价，说明每个独有提交的补丁都已在 master 中。这类 Git 的 `-d` 必然拒绝，只在通过该校验后对这批名单使用 `-D`，预览里「合并判定」列显示茶色标签「等价合并 / 补丁已在 master · -D」。
 - 弹窗在候选列表上方展示当前 Git 身份及判断依据；身份块固定在滚动区域之外（`sticky`），滚动仓库列表时始终可见。身份判定优先取分支创建记录 `%(creator)` 里的邮箱（缺失时回退分支最新提交的作者邮箱），与仓库 `user.email` 不区分大小写比较；只有仓库没配 `user.email` 时才改为比较创建者姓名与 `user.name`。
-- 默认只删本地。远端仅在「分支创建者与当前 Git 身份一致 + 有 upstream 命中远端跟踪分支 + 远端跟踪分支也已合并到 master」三条都满足时才一并 `git push --delete`；不匹配、识别不出创建者或远端未合并时只删本地。upstream 指向 `master`（例如被误配成 `origin/master`）时永远不删远端，避免 `push --delete master`。
+- 默认只删本地。远端仅在「分支创建者与当前 Git 身份一致 + 有 upstream 命中远端跟踪分支 + 远端跟踪分支也已合并到 master」三条都满足时才一并 `git push --delete`；不匹配、识别不出创建者或远端未合并时只删本地。upstream 指向 `master`（例如被误配成 `origin/master`）时永远不删远端，避免 `push --delete master`。「远端处理」列用标签区分「同时删远端」（绿色，附 `origin/<branch>`）与「仅删本地」（灰色，附具体原因：`upstream 指向 origin/master`、`远端无 origin/xxx`、`创建者与当前身份不一致`、`远端未合并到 master`）。
 - 执行结果按仓库汇总删除的本地/远端数量，部分失败列出 warnings；支持 Log 面板逐条查看。
 
 **实现位置**
 
 - 后端：`src/branch-cleanup.js` 的 `previewMergedBranchCleanup()` / `cleanMergedBranches()`、`formatCreatorLabel()`（把 `%(creator)` 的 Unix 时间戳换算为北京时间）；动作 `previewMergedCleanup`、`cleanMergedBranches` 登记在 `src/git-actions.js` 白名单。
-- 前端：`openMergedCleanupModal()` 扫描并弹危险确认框，复用 `executeBulkAction()` 的 4 个一批限流；`summarize` 回调汇总删除结果。
-- DOM：`#cleanMergedButton`、`.cleanup-preview`。
+- 前端：`openMergedCleanupModal()` 扫描并弹危险确认框（`showConfirm({ extraWide: true })`），复用 `executeBulkAction()` 的 4 个一批限流；`summarize` 回调汇总删除结果。
+- DOM：`#cleanMergedButton`、`.cleanup-preview`、`.cleanup-legend`、`.cleanup-row`、`.cleanup-tag`；四列栅格在窗口窄于 860px 时退回堆叠。
 
 ## 右侧提交历史视图
 

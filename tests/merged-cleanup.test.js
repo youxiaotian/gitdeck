@@ -373,6 +373,32 @@ test("前端顶栏按钮、预览确认与批量执行链路齐备", async () =>
     /\.cleanup-identity \{[\s\S]{0,120}position: sticky/,
     "身份块应使用 sticky 固定在弹窗可视区顶部"
   );
+  // 候选列表按「分支 / 创建者·时间 / 合并判定 / 远端处理」四列对照，
+  // 列标题与每个仓库的候选行必须共用同一套栅格，否则跨仓库比对会错位。
+  assert.match(app, /class="cleanup-legend"/, "候选列表应有列标题");
+  assert.match(app, /class="cleanup-row"/, "每个候选应渲染成一行");
+  assert.match(
+    css,
+    /\.cleanup-legend,\s*\.cleanup-row \{[\s\S]{0,200}grid-template-columns/,
+    "列标题与候选行必须共用同一套栅格"
+  );
+  assert.match(
+    css,
+    /\.cleanup-legend \{[\s\S]{0,160}position: sticky/,
+    "列标题应随列表滚动固定，便于对照长列表"
+  );
+  // 四列需要横向空间，清理弹窗用比 .modal-wide 更宽的一档。
+  assert.match(
+    app,
+    /function showConfirm\(\{[\s\S]{0,600}extraWide = false[\s\S]{0,400}extraWide,/,
+    "showConfirm 应把 extraWide 透传给 openModal"
+  );
+  assert.match(
+    app,
+    /confirmLabel: `确认清理[^`]*`[\s\S]{0,300}extraWide: true/,
+    "清理确认框应使用更宽的一档弹窗"
+  );
+  assert.match(css, /\.modal-panel\.modal-extra-wide \{[\s\S]{0,80}min\(1120px, 100%\)/);
   assert.doesNotMatch(app, /branch",\s*-D/);
 });
 

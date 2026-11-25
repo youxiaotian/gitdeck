@@ -2,6 +2,15 @@
 
 本文件记录已经实现且用户可感知的迭代。新记录放在顶部；复杂功能可以在 `docs/features/` 下新增详细记录。
 
+## 2026-11-25 - 清理确认框改成四列对照表，标签统一竖排
+
+- 用户反馈：清理确认框里「squash/cherry-pick 等价合并 · 用 -D 删除」这类徽标和创建者、远端说明混在一行里折行，看着乱，无法逐条对比；希望「远端分支 / 仅删本地」等信息竖直展示在同一位置。
+- 改动：候选列表由「一行一段文字 + 行内徽标」改成四列固定栅格 `.cleanup-legend` + `.cleanup-row`：分支 / 创建者·时间 / 合并判定 / 远端处理。列标题与每行共用同一套 `grid-template-columns`，创建者拆成「姓名·邮箱」与北京时间两行，「合并判定」显示「普通合并 / git branch -d」或「等价合并 / 补丁已在 master · -D」，「远端处理」显示「同时删远端 + origin/<branch>」或「仅删本地 + 具体原因」。标签统一为 `.cleanup-tag-*` 三种配色（等价合并茶色、同时删远端绿色、仅删本地灰色）。
+- 弹窗加宽：`showConfirm()` 新增 `extraWide` 透传给 `openModal()`，对应 `.modal-panel.modal-extra-wide`（1120px，最大高 840px）；清理确认框使用该档。窗口窄于 860px 时列标题隐藏、行退回逐格堆叠，900px 实测无横向溢出。
+- 对齐实现细节：`.cleanup-preview` 的左右 padding 归零，改由列标题/行/仓库名/摘要各自带 12px 内边距，列标题与候选行容器同宽，`sticky` 列标题才能整幅盖住滚过的行（实测列标题与行的四列左边界完全一致：132 / 449 / 754 / 947）。
+- 验证：`node --test` 119/119；CDP 真实点检（固定沙盒 profile）拿到列边界唯一值、`legendLefts === columnLefts`、滚动后列标题 `gapTop = 1px`（贴住容器上边框）且背景不透明，900px 视口 `overflowX: false`。文档同步 `FEATURES.md`、`UI-MAP.md`、`TESTING.md`。
+- 生效：仅前端改动，F5 即可。
+
 ## 2026-11-25 - 清理已合并分支支持 squash / cherry-pick 合并，并堵住误删远端 master
 
 - 用户反馈：`codex/appconst-product-codes` 明明已经合进 master，为什么「清理已合并」没删掉。
