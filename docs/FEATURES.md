@@ -179,6 +179,7 @@
 **用户行为**
 
 - 顶栏「清理已合并」按钮先只读扫描**所有已添加仓库**，弹窗按仓库列出候选分支，用四列固定对齐的方式展示：分支 / 创建者·时间 / 合并判定 / 远端处理。四列在 `.modal-extra-wide` 弹窗里横向对照，跨仓库逐行比对时同类信息始终落在同一竖线上；创建者时间固定显示为北京时间（`YYYY-MM-DD HH:mm:ss 北京时间`），不显示 Unix 时间戳；只有点确认才真正删除。
+- 每个候选行最左侧有勾选框，**默认全部选中**。复核时拿不准的分支取消勾选即可跳过，取消勾选的分支不会进入删除请求；列标题左侧有全选框（全选 / 全不选，部分选中时显示半选）。勾选数会同步到弹窗标题与确认按钮（`确认清理 2 / 20 个分支`），一个都不勾时按钮禁用并显示「没有勾选分支」。
 - 只认本地 `master`：仓库没有 master 就整仓跳过，不用 `main` 顶替；当前检出分支和 master 本身永不删除。
 - 候选包含两类已合并分支，未真正合并的一律不出现：
   - **祖先合并**：`git for-each-ref --merged=master` 认定 master 的祖先，走 `git branch -d`，由 Git 再校验一次；预览「合并判定」列显示「普通合并 / git branch -d」；
@@ -190,8 +191,8 @@
 **实现位置**
 
 - 后端：`src/branch-cleanup.js` 的 `previewMergedBranchCleanup()` / `cleanMergedBranches()`、`formatCreatorLabel()`（把 `%(creator)` 的 Unix 时间戳换算为北京时间）；动作 `previewMergedCleanup`、`cleanMergedBranches` 登记在 `src/git-actions.js` 白名单。
-- 前端：`openMergedCleanupModal()` 扫描并弹危险确认框（`showConfirm({ extraWide: true })`），复用 `executeBulkAction()` 的 4 个一批限流；`summarize` 回调汇总删除结果。
-- DOM：`#cleanMergedButton`、`.cleanup-preview`、`.cleanup-legend`、`.cleanup-row`、`.cleanup-tag`；四列栅格在窗口窄于 860px 时退回堆叠。
+- 前端：`openMergedCleanupModal()` 扫描并弹危险确认框（`showConfirm({ extraWide: true })`），复用 `executeBulkAction()` 的 4 个一批限流；`summarize` 回调汇总删除结果。勾选联动走 `updateCleanupSelectionUI()`，确认时由 `collectCleanupSelection()` 按仓库汇总勾选的分支名，经 `executeBulkAction` 的 `payload(id)` 逐仓库提交；服务端 `cleanMergedBranches()` 把它当排除名单，重新扫描后取交集。
+- DOM：`#cleanMergedButton`、`.cleanup-preview`、`.cleanup-legend`、`.cleanup-row`、`.cleanup-check`、`.cleanup-check-all`、`.cleanup-tag`；五列栅格（勾选 + 四列）在窗口窄于 860px 时退回堆叠。
 
 ## 右侧提交历史视图
 

@@ -138,7 +138,10 @@ async function runRepositoryAction(repository, body) {
         );
         break;
       case "cleanMergedBranches":
-        cleanup = await cleanMergedBranches(repository.path);
+        // body.branches 只作为「用户在预览里勾选的子集」，服务端仍会重新扫描取交集。
+        cleanup = await cleanMergedBranches(repository.path, {
+          branches: body.branches
+        });
         output = cleanup.output;
         warnings = cleanup.warnings;
         break;

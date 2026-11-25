@@ -248,6 +248,68 @@ test("squash / cherry-pick 合并的分支：补丁已在 master 时按 -D 清�
   );
 });
 
+test("只清理勾选的分支，未勾选与伪造的分支名都不会被删除", async (t) => {
+  const base = path.join(
+    SCRATCH_ROOT,
+    `merged-cleanup-selection-${process.pid}-${Date.now()}`
+  );
+  const repo = path.join(base, "work");
+  await fs.mkdir(repo, { recursive: true });
+  // 不需要远端：这条用例只验证「前端回传的分支名只当排除名单」。
+  git(repo, ["init", "--template=", "-b", "master"]);
+  git(repo, ["config", "user.name", "Owner"]);
+  git(repo, ["config", "user.email", "owner@test.dev"]);
+  t.after(() => cleanupFixture({ base }));
+
+  await fs.writeFile(path.join(repo, "a.txt"), "a\n", "utf8");
+  git(repo, ["add", "."]);
+  git(repo, ["commit", "-m", "init"]);
+  for (const name of ["keep-me", "drop-me"]) {
+    git(repo, ["checkout", "-b", name, "master"]);
+    await fs.writeFile(path.join(repo, `${name}.txt`), "x\n", "utf8");
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-m", name]);
+  }
+  git(repo, ["checkout", "master"]);
+  git(repo, ["merge", "--no-ff", "-m", "merge keep", "keep-me"]);
+  git(repo, ["merge", "--no-ff", "-m", "merge drop", "drop-me"]);
+
+  const preview = await previewMergedBranchCleanup(repo);
+  assert.deepEqual(
+    preview.candidates.map((item) => item.name).sort(),
+    ["drop-me", "keep-me"],
+    "前置条件：两个分支都已合并"
+  );
+
+  // 只勾 drop-me；不在候选里的名字（伪造 / 非字符串 / 空串）必须被忽略。
+  const result = await cleanMergedBranches(repo, {
+    branches: ["drop-me", "master", "origin/not-exist", 42, ""]
+  });
+  assert.deepEqual(
+    result.deletedLocal.map((item) => item.name),
+    ["drop-me"],
+    "只删除勾选的分支"
+  );
+  assert.deepEqual(
+    git(repo, ["for-each-ref", "--format=%(refname:short)", "refs/heads"])
+      .split(/\r?\n/)
+      .sort(),
+    ["keep-me", "master"],
+    "未勾选的分支与 master 必须保留"
+  );
+
+  // 什么都不勾：不删除任何分支，也不当成错误。
+  const empty = await cleanMergedBranches(repo, { branches: [] });
+  assert.match(empty.output, /没有勾选/);
+  assert.equal(empty.deletedLocal, undefined);
+  assert.deepEqual(
+    git(repo, ["for-each-ref", "--format=%(refname:short)", "refs/heads"])
+      .split(/\r?\n/)
+      .sort(),
+    ["keep-me", "master"]
+  );
+});
+
 test("upstream 指向 master 的分支只删本地，绝不下发 push --delete master", async (t) => {
   const fixture = await makeFixture("upstream-base");
   t.after(() => cleanupFixture(fixture));
@@ -355,7 +417,11 @@ test("前端顶栏按钮、预览确认与批量执行链路齐备", async () =>
   );
   assert.match(app, /async function openMergedCleanupModal\(\)/);
   assert.match(app, /action: "previewMergedCleanup"/);
-  assert.match(app, /executeBulkAction\("cleanMergedBranches", ids/);
+  assert.match(
+    app,
+    /executeBulkAction\("cleanMergedBranches", selection\.ids/,
+    "确认后只提交勾选的仓库"
+  );
   assert.match(app, /item\.creatorLabel \|\| item\.creator/);
   assert.match(app, /cleanup\.identity\?\.name/);
   assert.match(app, /当前 Git 身份/);
@@ -399,6 +465,34 @@ test("前端顶栏按钮、预览确认与批量执行链路齐备", async () =>
     "清理确认框应使用更宽的一档弹窗"
   );
   assert.match(css, /\.modal-panel\.modal-extra-wide \{[\s\S]{0,80}min\(1120px, 100%\)/);
+  // 每个候选带默认勾选的复选框；取消勾选的不会进入删除请求。
+  assert.match(app, /class="cleanup-check" checked/, "候选行必须有默认选中的勾选框");
+  assert.match(app, /class="cleanup-check-all"/, "列标题应有全选框");
+  assert.match(
+    app,
+    /function updateCleanupSelectionUI[\s\S]{0,1200}indeterminate/,
+    "全选框应支持半选状态"
+  );
+  assert.match(
+    app,
+    /function collectCleanupSelection[\s\S]{0,900}\.cleanup-check:checked/,
+    "确认时必须读取勾选结果"
+  );
+  assert.match(
+    app,
+    /executeBulkAction\("cleanMergedBranches", selection\.ids, \{[\s\S]{0,400}branches: selection\.byRepo\.get/,
+    "每个仓库只提交勾选的分支名"
+  );
+  assert.match(
+    app,
+    /\.\.\.\(payload \? payload\(id\) : \{\}\)/,
+    "批量动作要支持逐仓库追加参数"
+  );
+  assert.match(
+    css,
+    /\.cleanup-legend,\s*\.cleanup-row \{[\s\S]{0,120}15px/,
+    "栅格第一列是勾选框"
+  );
   assert.doesNotMatch(app, /branch",\s*-D/);
 });
 
@@ -413,6 +507,11 @@ test("后端动作登记在白名单，且 -D 只对通过等价校验的分支�
   );
   assert.match(actions, /case "previewMergedCleanup":/);
   assert.match(actions, /case "cleanMergedBranches":/);
+  assert.match(
+    actions,
+    /cleanMergedBranches\(repository\.path, \{\s*branches: body\.branches/,
+    "前端勾选的分支名要透传给清理函数（服务端仍会重新扫描取交集）"
+  );
   assert.match(actions, /cleanup \? \{ cleanup \} : \{\}/);
   assert.match(cleanup, /--merged=\$\{BASE_BRANCH\}/);
   assert.match(cleanup, /"cherry",\s*BASE_BRANCH/);

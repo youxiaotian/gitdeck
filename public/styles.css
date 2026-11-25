@@ -5067,13 +5067,14 @@ body.modal-open {
   color: var(--ink);
 }
 
-/* 四列固定对齐：分支 / 创建者·时间 / 合并判定 / 远端处理。
+/* 勾选 + 四列固定对齐：勾选 / 分支 / 创建者·时间 / 合并判定 / 远端处理。
    列标题与每一行共用同一套栅格与同宽容器，标签与说明各自竖排，
    跨仓库逐行比对时同类信息永远落在同一竖线上。 */
 .cleanup-legend,
 .cleanup-row {
   display: grid;
   grid-template-columns:
+    15px
     minmax(0, 1.35fr)
     minmax(0, 1.3fr)
     minmax(0, 0.8fr)
@@ -5132,6 +5133,23 @@ body.modal-open {
   min-width: 0;
   flex-direction: column;
   gap: 2px;
+}
+
+/* 勾选列：默认全选，取消勾选的分支不清理。 */
+.cleanup-pick {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding-top: 2px;
+  cursor: pointer;
+}
+
+.cleanup-pick input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--green);
+  cursor: pointer;
 }
 
 .cleanup-cell-branch code {

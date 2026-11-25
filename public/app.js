@@ -527,10 +527,15 @@
         handleDirectoryCheck(input);
       }
     });
-    // 扫描结果列表会被重新渲染，勾选走容器委托；只更新文本与按钮，不重排列表。
+    // 扫描结果列表 / 清理候选列表都会被重新渲染，勾选走容器委托；
+    // 只更新文本与按钮，不重排列表。
     elements.modalBody.addEventListener("change", (event) => {
       if (event.target.closest?.('input[name="scan-repository"]')) {
         updateScanSelectionUI();
+        return;
+      }
+      if (event.target.closest?.(".cleanup-check, .cleanup-check-all")) {
+        updateCleanupSelectionUI(event.target);
       }
     });
     elements.contextMenu.addEventListener("click", handleContextMenuClick);
@@ -3879,10 +3884,11 @@
         return;
       }
 
-      // 每个候选固定拆成四列（分支 / 创建者·时间 / 合并判定 / 远端处理），
+      // 每个候选固定拆成「勾选 + 四列」（分支 / 创建者·时间 / 合并判定 / 远端处理），
       // 标签与说明各自竖排在所属列里。这样跨仓库、跨分支逐行横向比对时，
       // 同类信息永远落在同一竖线上，不会因为文案长短互相挤错位。
-      const renderCleanupRow = (item) => {
+      // 勾选框默认选中；复核时不确定的分支可以取消勾选，取消的不会进入删除请求。
+      const renderCleanupRow = (repositoryId, item) => {
         const label =
           item.creatorLabel || item.creator || item.creatorEmail || "";
         const [creatorWho, creatorWhen] = label.split(" · ");
@@ -3906,6 +3912,11 @@
           remoteNote = "远端未合并到 master";
         }
         return `<li class="cleanup-row">
+          <label class="cleanup-pick">
+            <input type="checkbox" class="cleanup-check" checked
+              data-repo-id="${escapeHtml(String(repositoryId))}"
+              data-branch="${escapeHtml(item.name)}" />
+          </label>
           <div class="cleanup-cell cleanup-cell-branch"><code>${escapeHtml(item.name)}</code></div>
           <div class="cleanup-cell">
             <span class="cleanup-strong">${escapeHtml(creatorWho || "创建者未知")}</span>
@@ -3927,7 +3938,7 @@
         ${identityBlock}
         <div class="cleanup-preview">
           <p class="cleanup-preview-summary">
-            共 <strong>${localCount}</strong> 个本地分支将被删除${
+            共 <strong>${localCount}</strong> 个本地分支满足清理条件${
               equivalentCount
                 ? `，其中 <strong>${equivalentCount}</strong> 个为 squash / cherry-pick 等价合并（补丁已在 master，按 <code>-D</code> 删除）`
                 : ""
@@ -3935,9 +3946,12 @@
               remoteCount
                 ? `，另有 <strong>${remoteCount}</strong> 个会同时清理远端`
                 : "，没有可清理的远端分支"
-            }。
+            }。默认全部勾选，取消勾选的分支不会清理。
           </p>
-          <div class="cleanup-legend" aria-hidden="true">
+          <div class="cleanup-legend">
+            <span class="cleanup-pick">
+              <input type="checkbox" class="cleanup-check-all" checked title="全选 / 全不选" aria-label="全选全不选" />
+            </span>
             <span>分支</span>
             <span>创建者 / 时间</span>
             <span>合并判定</span>
@@ -3949,7 +3963,9 @@
                 <div class="cleanup-preview-repo">
                   <div class="cleanup-preview-repo-name">${escapeHtml(repository.name)}</div>
                   <ul class="cleanup-rows">
-                    ${cleanup.candidates.map(renderCleanupRow).join("")}
+                    ${cleanup.candidates
+                      .map((item) => renderCleanupRow(repository.id, item))
+                      .join("")}
                   </ul>
                 </div>`
             )
@@ -3958,19 +3974,31 @@
           ${noMaster.length ? `<p class="cleanup-preview-warning">${noMaster.length} 个仓库没有本地 master 分支，已跳过。</p>` : ""}
         </div>
       `;
-      const ids = withCandidates.map((row) => row.repository.id);
+      state.cleanupSelection = {
+        total: localCount,
+        title: `清理 ${localCount} 个已合并分支？`,
+        confirmLabel: `确认清理 ${localCount} 个分支`
+      };
       showConfirm({
         eyebrow: "批量清理",
         title: `清理 ${localCount} 个已合并分支？`,
         message:
-          "只删除上表中<strong>已合并到 master</strong> 的本地分支：普通合并出来的分支走 <code>git branch -d</code>，由 Git 再校验一次；squash / cherry-pick 合并的分支会逐个提交确认补丁都已在 master 里，才用 <code>-D</code> 删除。当前分支与 master 本身永不删除。远端分支仅在「分支创建者与当前 Git 身份一致、且远端跟踪分支已合并到 master」时才会一并清理。",
+          "只删除上表中<strong>已合并到 master</strong> 的本地分支：普通合并出来的分支走 <code>git branch -d</code>，由 Git 再校验一次；squash / cherry-pick 合并的分支会逐个提交确认补丁都已在 master 里，才用 <code>-D</code> 删除。当前分支与 master 本身永不删除。远端分支仅在「分支创建者与当前 Git 身份一致、且远端跟踪分支已合并到 master」时才会一并清理。<strong>只清理保持勾选的分支</strong>。",
         confirmLabel: `确认清理 ${localCount} 个分支`,
         danger: true,
         bodyExtra,
         // 四列对照表需要横向空间，用比普通宽弹窗更宽的一档。
         extraWide: true,
-        onConfirm: () =>
-          executeBulkAction("cleanMergedBranches", ids, {
+        onConfirm: () => {
+          const selection = collectCleanupSelection();
+          if (!selection.ids.length) {
+            return undefined;
+          }
+          return executeBulkAction("cleanMergedBranches", selection.ids, {
+            // 每个仓库只提交本次勾选的分支名；服务端仍会重新扫描后取交集。
+            payload: (id) => ({
+              branches: selection.byRepo.get(String(id)) || []
+            }),
             summarize: ({ succeeded, failures, total }) => {
               const deletedLocal = succeeded.reduce(
                 (sum, result) => sum + (result.cleanup?.deletedLocal?.length || 0),
@@ -4002,12 +4030,77 @@
                 type: failures.length || warnings.length ? "warning" : "success"
               };
             }
-          })
+          });
+        }
       });
+      // 先按默认全选同步按钮文案与全选框状态（含 indeterminate）。
+      updateCleanupSelectionUI();
     } finally {
       button.disabled = false;
       label.textContent = "清理已合并";
     }
+  }
+
+  // 清理确认框的勾选联动：默认全选，取消勾选的候选不会进入删除请求。
+  // 只更新按钮文案、标题与全选框状态，不重排列表，勾选时列表不会跳动。
+  function updateCleanupSelectionUI(changed) {
+    const rows = [...elements.modalBody.querySelectorAll(".cleanup-check")];
+    if (!rows.length) {
+      return;
+    }
+    const master = elements.modalBody.querySelector(".cleanup-check-all");
+    if (master && changed === master) {
+      rows.forEach((input) => {
+        input.checked = master.checked;
+      });
+    }
+    const selected = rows.filter((input) => input.checked).length;
+    if (master) {
+      master.checked = selected === rows.length;
+      master.indeterminate = selected > 0 && selected < rows.length;
+    }
+    const info = state.cleanupSelection;
+    const total = info?.total ?? rows.length;
+    const button = elements.modalFooter.querySelector(
+      '[data-modal-action="confirm"]'
+    );
+    if (button) {
+      button.disabled = selected === 0;
+      button.textContent =
+        selected === 0
+          ? "没有勾选分支"
+          : selected === total
+            ? info?.confirmLabel || `确认清理 ${selected} 个分支`
+            : `确认清理 ${selected} / ${total} 个分支`;
+    }
+    if (elements.modalTitle && info?.title) {
+      elements.modalTitle.textContent =
+        selected === total ? info.title : `清理 ${selected} / ${total} 个已合并分支？`;
+    }
+  }
+
+  // 从弹窗 DOM 读勾选结果并按仓库分组。确认时才读，避免与列表渲染状态不同步。
+  function collectCleanupSelection() {
+    const byRepo = new Map();
+    for (const input of elements.modalBody.querySelectorAll(
+      ".cleanup-check:checked"
+    )) {
+      const repoId = input.dataset.repoId;
+      const branch = input.dataset.branch;
+      if (!repoId || !branch) {
+        continue;
+      }
+      if (!byRepo.has(repoId)) {
+        byRepo.set(repoId, []);
+      }
+      byRepo.get(repoId).push(branch);
+    }
+    // dataset 里是字符串，换回注册表里的原始 id，批量动作的 busy 标记才对得上。
+    const ids = [...byRepo.keys()].map(
+      (key) =>
+        state.repositories.find((item) => String(item.id) === key)?.id ?? key
+    );
+    return { byRepo, ids };
   }
 
   async function selectRepository(id) {
@@ -5464,7 +5557,7 @@
   async function executeBulkAction(
     action,
     ids,
-    { onProgress, summarize } = {}
+    { onProgress, summarize, payload } = {}
   ) {
     if (state.bulkBusy) {
       return;
@@ -5484,7 +5577,8 @@
           batch.map(async (id) => {
             const result = await api(`/api/repositories/${id}/action`, {
               method: "POST",
-              body: { action }
+              // payload 允许逐个仓库带参数（例如只清理用户勾选的分支名）。
+              body: { action, ...(payload ? payload(id) : {}) }
             });
             if (result.summary) {
               state.summaries.set(id, result.summary);

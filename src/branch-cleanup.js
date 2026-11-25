@@ -308,7 +308,22 @@ async function previewMergedBranchCleanup(repositoryPath) {
   return { ...result, output };
 }
 
-async function cleanMergedBranches(repositoryPath) {
+// 前端预览里可以取消勾选部分候选。这里只把回传的分支名当作「排除名单」使用：
+// 先重新扫描，再与扫描结果取交集；名字不在本次扫描候选里的一律忽略。
+// 因此伪造分支名仍然删不掉任何东西，安全边界不变。
+function normalizeSelection(branches) {
+  if (!Array.isArray(branches)) {
+    return null;
+  }
+  return new Set(
+    branches
+      .filter((name) => typeof name === "string")
+      .map((name) => name.trim())
+      .filter(Boolean)
+  );
+}
+
+async function cleanMergedBranches(repositoryPath, options = {}) {
   // 重新扫描：预览之后的提交/切换都不能影响这里的判定。
   const result = await scan(repositoryPath);
   if (!result.masterExists) {
@@ -317,28 +332,35 @@ async function cleanMergedBranches(repositoryPath) {
       `仓库没有本地 ${BASE_BRANCH} 分支，未删除任何分支。`
     );
   }
-  if (!result.candidates.length) {
+  const selectedNames = normalizeSelection(options.branches);
+  const candidates = selectedNames
+    ? result.candidates.filter((item) => selectedNames.has(item.name))
+    : result.candidates;
+  if (!candidates.length) {
     return {
       ...result,
-      output: `没有已合并到 ${BASE_BRANCH} 的可清理本地分支。`,
+      candidates,
+      output: selectedNames
+        ? "没有勾选需要清理的分支，未删除任何分支。"
+        : `没有已合并到 ${BASE_BRANCH} 的可清理本地分支。`,
       warnings: result.skipped.map(
         (item) => `${item.name}：${item.reason}`
       )
     };
   }
 
-  const names = result.candidates.map((item) => item.name);
+  const names = candidates.map((item) => item.name);
   const deleteErrors = [];
   // -d 交给 Git 再校验一次祖先关系；-D 只用于本次扫描里通过补丁等价校验的分支，
   // 它们不是 master 的祖先，因此 Git 的 -d 必然拒绝。
   const deleteGroups = [
     {
       flag: "-d",
-      names: result.candidates.filter((item) => !item.forceDelete).map((item) => item.name)
+      names: candidates.filter((item) => !item.forceDelete).map((item) => item.name)
     },
     {
       flag: "-D",
-      names: result.candidates.filter((item) => item.forceDelete).map((item) => item.name)
+      names: candidates.filter((item) => item.forceDelete).map((item) => item.name)
     }
   ];
   for (const group of deleteGroups) {
@@ -360,7 +382,7 @@ async function cleanMergedBranches(repositoryPath) {
   const remaining = new Set(
     remainingResult.stdout.split(/\r?\n/).filter(Boolean)
   );
-  const deletedLocal = result.candidates.filter(
+  const deletedLocal = candidates.filter(
     (item) => !remaining.has(item.name)
   );
   const warnings = result.skipped.map(
@@ -437,6 +459,8 @@ async function cleanMergedBranches(repositoryPath) {
   }
   return {
     ...result,
+    // 只回传本次实际处理的候选（可能是用户在预览里勾选的子集）。
+    candidates,
     output: `${localSummary}（均已合并到 ${BASE_BRANCH}）${equivalentSummary}${remoteSummary}。`,
     warnings,
     deletedLocal: deletedLocal.map((item) => ({

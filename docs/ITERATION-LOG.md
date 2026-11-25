@@ -2,6 +2,15 @@
 
 本文件记录已经实现且用户可感知的迭代。新记录放在顶部；复杂功能可以在 `docs/features/` 下新增详细记录。
 
+## 2026-11-25 - 清理确认框每行加勾选框，默认全选可逐条排除
+
+- 用户要求：候选行前面加勾选框、默认选中，复核时拿不准的分支可以不勾、不清理。
+- 前端：`public/app.js` 的 `renderCleanupRow(repositoryId, item)` 多渲染一个 `.cleanup-check`（`data-repo-id` / `data-branch`，默认 `checked`）；`.cleanup-legend` 首列放 `.cleanup-check-all` 全选 / 全不选。勾选变化走 `#modalBody` 既有的 `change` 委托 → `updateCleanupSelectionUI()`，只更新确认按钮文案（`确认清理 2 / 20 个分支`）、弹窗标题与全选框 `indeterminate`，不重排列表；一个都不勾时按钮 `disabled` 显示「没有勾选分支」。
+- 确认链路：`collectCleanupSelection()` 从 DOM 按仓库汇总勾选分支名；`executeBulkAction()` 新增 `payload(id)` 选项，逐个仓库把参数合进请求体；清理只对至少勾了一个分支的仓库发起。
+- 后端安全边界不变：`cleanMergedBranches(repositoryPath, { branches })` 仍然先 `scan()` 重新扫描，把前端给的分支名**只当排除名单**与之取交集——伪造的名字、已被删掉的分支、非字符串项全部忽略；不传 `branches` 时保持旧行为（删除全部候选）。`src/git-actions.js` 透传 `body.branches`。
+- 验证：`node --test` 120/120（新增「只清理勾选的分支」用例，覆盖部分勾选、伪造名字、空数组）；CDP 隔离实例（临时服务 4777 + 临时仓库 + 沙盒 profile）实测默认全选 → 取消一行显示 `2 / 3` → 全选框半选 → 全不选按钮禁用 → 只勾两行确认后临时仓库只剩未勾选的 `feat-c`、`feat-wip` 与 `master`。文档同步 `FEATURES.md`、`UI-MAP.md`、`API.md`、`TESTING.md`。
+- 生效：`src/` 与 `public/` 都有改动，需重新运行 `.\start.cmd` 并 F5。
+
 ## 2026-11-25 - 清理确认框改成四列对照表，标签统一竖排
 
 - 用户反馈：清理确认框里「squash/cherry-pick 等价合并 · 用 -D 删除」这类徽标和创建者、远端说明混在一行里折行，看着乱，无法逐条对比；希望「远端分支 / 仅删本地」等信息竖直展示在同一位置。

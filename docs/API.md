@@ -395,7 +395,7 @@
 | `deleteBranches` | `{ "branches": [{ "name", "deleteRemote", "forceDelete" }] }` | 批量删除本地分支并分组删除远程 |
 | `mergeBranch` | `{ "name" }` | 合并到当前分支 |
 | `previewMergedCleanup` | `{}` | 只读扫描：列出已合并到 master 的本地分支、创建者、是否可同时清理远端；不修改仓库 |
-| `cleanMergedBranches` | `{}` | 重新扫描并删除已合并到 master 的本地分支：祖先合并走 `git branch -d`，squash / cherry-pick 等价合并才用 `-D`；仅在创建者身份匹配且远端跟踪分支也已合并时删远端 |
+| `cleanMergedBranches` | `{ "branches"?: ["分支名"] }` | 重新扫描并删除已合并到 master 的本地分支：祖先合并走 `git branch -d`，squash / cherry-pick 等价合并才用 `-D`；仅在创建者身份匹配且远端跟踪分支也已合并时删远端。传 `branches` 时只删其中列出的分支——它只是「排除名单」，服务端仍以本次扫描结果为准取交集，名字不在候选里一律忽略；不传则删除全部候选（旧调用方行为） |
 | `stashSave` | `{ "message" }` | 保存包含未跟踪文件的 Stash |
 | `stashPop` | `{ "ref": "stash@{0}" }` | 恢复 Stash |
 | `openExplorer` | `{}` | 打开仓库目录 |
