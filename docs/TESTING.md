@@ -27,6 +27,10 @@ node --test
 - `index.lock` 默认逻辑的源码约束：`src/index-lock.js` 不得注册任何定时器或后台巡检、`server.js` 常驻路径不得调用恢复逻辑、用 `FileShare.None` 独占判定、只处理 Git 目录内的锁、`probe.held` 判断必须排在 `fs.unlink` 之前、`runGit()` 只重试一次、多行错误 toast 保留换行且不被 3 行截断；
 - 文件列表 Shift 框选：`tests/file-range.test.js` 从 `app.js` 抽取真实纯函数做行为断言（正/逆序范围含两端、锚点或目标失效、范围里点勾选框整段统一勾选/取消、Shift + 点勾选框、折叠隐藏文件不参与、范围外只切单行），并有源码约束断言（勾选分支不重建 `fileGroups`、Shift 点击阻止文本选区、视图切换清理选区、无后台任务）。
 
+### `tests/vscode-open.test.js`
+
+用替换后的 `spawn` / `fs.stat` 验证 `openVSCode()`：优先选取常见安装位置的 `Code.exe`，把仓库目录作为独立 argv 传入（含空格与 `&` 的路径也不会拼成 shell 命令字符串），进程以 detached 方式启动且不带 `shell` 选项。`tests/project-files.test.js` 另断言工具栏按钮顺序、动作白名单与前端 toast 文案齐备。
+
 ### `tests/favorite-directories.test.js`
 
 用 `<repo>/.workbuddy/scratch/` 里的独立 `GITDECK_DATA_DIR` 验证常用目录：
@@ -52,6 +56,51 @@ UI 变化另用独立端口 + 独立数据目录 + 沙盒 Chrome profile 的 CDP
 
 CDP 真实鼠标点检另覆盖 16 项：点 × 后确认层可见且目录选择器与 `#addRepositoryPath` 都完好、取消 / Esc 只收确认层不删除、确认后条目消失并回空态、0 个 JS 错误。
 
+### `tests/workspace-inline-rename.test.js`
+
+工作区下拉的行内重命名（`app.js` / `styles.css` 源码约束 + 从真实 `app.js` 抽取函数做行为断言）：
+
+- 从 `workspacePickerRowHtml()` 断言普通行带独立的 `[data-workspace-inline-rename]`、不与 `[data-workspace-switch]` 混用，名称正确转义；编辑态渲染输入框与确认按钮、不嵌套 `<button>`；
+- 从真实保存链路注入 stub `api` / `showToast` / 重绘，断言点铅笔进入编辑、Esc 取消不发请求，Enter / 失焦保存走 `PATCH /api/workspaces/:id` 并回写名称，空名 / 同名 / 重名失败不误改数据且有明确提示，保存中重复触发不会并发；
+- 源码约束：失焦监听、Enter/Esc 分发、CSS 类齐备，「管理工作区」弹窗的原重命名入口保留。
+
+CDP 真实浏览器点检（复用固定沙盒 profile `.workbuddy/scratch/cdp-profile`，只改用户数据里的「默认工作区」并当场改回）：9 个工作区行都有铅笔、点击出现输入框且自动聚焦、Esc 不改名、Enter 与真实失焦都成功保存并更新切换器名称、重名返回 409 并提示、0 个 JS 错误；验证后确认 `data/repositories.json` 中所有工作区名称与改动前一致。
+
+### `tests/commit-detail.test.js`
+
+在 `<repo>/.workbuddy/scratch/` 的真实 Git 仓库上验证提交详情只读接口：
+
+- 多行提交说明拆成 `subject` / `body` / `message`，父提交、作者、时间与完整哈希正确；
+- 修改 / 新增 / 删除文件的 `status`、`extension`、`added`、`removed` 按路径合并正确；
+- 根提交无父提交；二进制文件的 `added` / `removed` 为 `null` 而不是 `NaN`；
+- 非法哈希直接 400；仓库级路由 `commit-detail` 已登记。
+
+### `tests/commit-selection.test.js`
+
+从真实 `app.js` 抽取提交点选流程，用 stub 替换 `api` / 重绘做行为断言：
+
+- 点右侧提交树或中栏历史行会锁定 `selectedCommit`、切到 `[data-repo-tab="commit"]`、重绘两处列表；选区绑定 `repoId`，切仓库后不误高亮；
+- 同一提交只请求一次 `GET commit-detail`，迟到响应不会覆盖新选区；
+- 详情表格包含 Path / Extension / Status / Lines added / Lines removed 五列，路径转义、状态标签、增删行数与二进制 `—` 正确，保留「查看完整差异」入口；
+- 接口失败显示明确错误与重启指引，不会伪装成空详情；
+- 源码约束：`index.html` 的页签与容器、CSS 的锁定高亮和表格样式齐备。
+
+CDP 真实点检（固定沙盒 profile、隔离端口与数据目录）：点提交树首行后锁定行数为 1、`aria-selected=true`、中栏切到提交详情、表格 5 列且首行显示正确路径/扩展名/状态/增删行数、无错误提示；只清理探针脚本与隔离数据，不删除复用的 Chrome profile。
+
+### `tests/commit-file-diff.test.js`
+
+TortoiseGit 风格并排对照 + 底部文件编辑（`app.js` / `styles.css` / 路由的源码约束 + 从真实 `app.js` 抽取函数做行为断言）：
+
+- `buildSideBySideRows()`：相同行同排、相邻改写按词级相似度配成 `modified`、纯增删单侧显示、超 1200 行截断；
+- `renderSideDiffColumn()`：路径/代码转义，修改片段套 `diff-inline-del/add`；
+- `openCommitFileDiff()`：双击后并行取 `commit-file` 与工作区 `file`，两栏标题、底部编辑器和保存/放弃按钮齐备；工作区文件不存在时显示原因且不能保存；
+- `saveCommitFileFromModal()`：POST 带磁盘当前 SHA-256 `expectedHash`，保存后清除 dirty；`revertCommitFileFromModal()` 恢复原文；
+- 源码约束：表格行 `data-commit-file-path`、`dblclick` + `detail>=2` 双通道、modal 动作、Ctrl+S / Tab 快捷键、CSS 两栏与编辑器样式。
+
+后端 `tests/commit-detail.test.js` 另验证 `getCommitFileContent()` 的新增/删除/修改/根提交两侧存在性与全文、越界路径 400、二进制 415、路由登记。
+
+CDP 真实点检：复用固定沙盒 profile，隔离端口与数据目录，双击变更文件行 → 弹窗两栏 + 底部编辑器出现、切换文件无残留、保存走冲突检测；只清理探针脚本与隔离数据，不删 Chrome profile。
+
 ### `tests/index-lock.test.js`
 
 在 `.workbuddy/scratch/` 里创建真实 Git 仓库并制造锁，验证：
@@ -64,7 +113,7 @@ CDP 真实鼠标点检另覆盖 16 项：点 × 后确认层可见且目录选�
 - 用户场景端到端：`commitSelected` 撞上陈旧锁后仍能成功提交，恢复说明只出现一次；
 - 工作树里被跟踪的 `index.lock` 文件永不被删。
 
-交互类改动另用 CDP 驱动真实浏览器点击验证（勾选 → 跨目录 → 批量添加 → 后端落盘与前端列表；右键徽标 → 菜单项、确认弹窗、差异弹窗；右键历史行非徽标处 → 不弹自定义菜单；文件列表普通点击 → Shift 点击 → 点范围内勾选框 → 批量勾选/取消 → 点范围外）。探针用独立端口 + 独立数据目录 + 沙盒测试仓库，不碰用户正在运行的 4321 服务与用户仓库。探针脚本和 Chrome profile 放在 `.workbuddy/scratch/`，验证完用 `node tools/clean-scratch.js` 清理，不入库。
+交互类改动另用 CDP 驱动真实浏览器点击验证（勾选 → 跨目录 → 批量添加 → 后端落盘与前端列表；右键徽标 → 菜单项、确认弹窗、差异弹窗；右键历史行非徽标处 → 不弹自定义菜单；文件列表普通点击 → Shift 点击 → 点范围内勾选框 → 批量勾选/取消 → 点范围外）。探针用独立端口 + 独立数据目录 + 沙盒测试仓库，不碰用户正在运行的 4321 服务与用户仓库。探针脚本与隔离数据放在 `.workbuddy/scratch/`，验证完用 `node tools/clean-scratch.js --path <repo 相对路径>` 精确清理；Chrome profile 固定复用 `.workbuddy/scratch/cdp-profile/`，验证完不删除，避免一次累计删除上千个缓存文件触发批量审批。
 
 ### `tests/desktop.test.js`
 

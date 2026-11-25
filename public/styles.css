@@ -562,8 +562,26 @@ body.is-resizing * {
   gap: 2px;
 }
 
+.workspace-dropdown-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24px;
+  gap: 2px;
+  align-items: center;
+  border-radius: 4px;
+}
+
+.workspace-dropdown-row:hover {
+  background: #f1efe8;
+}
+
+.workspace-dropdown-row.active {
+  background: #e7f2ec;
+  color: var(--green-deep);
+}
+
 .workspace-dropdown-item {
   display: grid;
+  min-width: 0;
   min-height: 34px;
   grid-template-columns: 18px minmax(0, 1fr) auto;
   gap: 7px;
@@ -571,17 +589,58 @@ body.is-resizing * {
   padding: 6px 8px;
   border-radius: 4px;
   background: transparent;
-  color: var(--ink);
+  color: inherit;
   text-align: left;
 }
 
-.workspace-dropdown-item:hover {
-  background: #f1efe8;
+.workspace-dropdown-row > .workspace-dropdown-item:hover,
+.workspace-dropdown-row > .workspace-dropdown-item.active {
+  background: transparent;
 }
 
-.workspace-dropdown-item.active {
-  background: #e7f2ec;
-  color: var(--green-deep);
+.workspace-dropdown-rename {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-muted);
+  opacity: 0.5;
+}
+
+.workspace-dropdown-row:hover .workspace-dropdown-rename,
+.workspace-dropdown-rename:focus-visible,
+.workspace-dropdown-rename.confirm {
+  opacity: 1;
+}
+
+.workspace-dropdown-rename:hover:not(:disabled) {
+  background: #e5e2da;
+  color: var(--ink);
+}
+
+.workspace-dropdown-rename .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.workspace-name-input {
+  width: 100%;
+  min-width: 0;
+  height: 24px;
+  padding: 2px 5px;
+  border: 1px solid #92b1a4;
+  border-radius: 3px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.workspace-dropdown-item.editing {
+  cursor: default;
 }
 
 .workspace-dropdown-item .icon {
@@ -2088,7 +2147,7 @@ body.is-resizing * {
 .tree-file-row {
   display: flex;
   width: 100%;
-  min-height: 28px;
+  min-height: 30px;
   align-items: center;
   gap: 5px;
   padding: 4px 5px;
@@ -2189,7 +2248,7 @@ body.is-resizing * {
   min-width: 0;
   flex: 1;
   overflow: hidden;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2198,14 +2257,14 @@ body.is-resizing * {
 .tree-folder-count {
   color: var(--ink-muted);
   font-family: var(--mono);
-  font-size: 8px;
+  font-size: 10px;
 }
 
 .tree-file-row .file-status {
   width: 18px;
   height: 18px;
   flex: 0 0 auto;
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .tree-file-name {
@@ -2213,7 +2272,7 @@ body.is-resizing * {
   flex: 1;
   overflow: hidden;
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2223,14 +2282,14 @@ body.is-resizing * {
   flex: 1;
   overflow: hidden;
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .tree-file-note {
   color: var(--ink-muted);
-  font-size: 8px;
+  font-size: 10px;
   white-space: nowrap;
 }
 
@@ -2869,6 +2928,19 @@ body.is-resizing * {
   border-top: 1px solid #eeece5;
 }
 
+.commit-row {
+  cursor: pointer;
+}
+
+.commit-row:hover {
+  background: #f7f5f0;
+}
+
+.commit-row.selected {
+  background: var(--green-soft);
+  box-shadow: inset 3px 0 0 var(--green);
+}
+
 .commit-graph {
   position: relative;
   width: 18px;
@@ -2943,6 +3015,281 @@ body.is-resizing * {
   scrollbar-width: thin;
 }
 
+.commit-detail-body {
+  overflow: auto;
+  padding: 16px;
+}
+
+.commit-detail-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.commit-detail-summary > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.commit-detail-summary span {
+  color: var(--ink-muted);
+  font-size: 10px;
+}
+
+.commit-detail-summary strong,
+.commit-detail-summary code {
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.commit-detail-summary code {
+  font-family: var(--mono);
+}
+
+.commit-detail-message {
+  overflow: auto;
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-raised);
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.commit-detail-table-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.commit-detail-table-head h4 {
+  margin: 0;
+  font-size: 12px;
+}
+
+.commit-detail-table-wrap {
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-raised);
+}
+
+.commit-file-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.commit-file-table th,
+.commit-file-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid #eeece5;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.commit-file-table th {
+  position: sticky;
+  top: 0;
+  background: var(--canvas-deep);
+  color: var(--ink-soft);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.commit-file-table td:first-child {
+  max-width: 460px;
+  overflow: hidden;
+  font-family: var(--mono);
+  text-overflow: ellipsis;
+}
+
+.commit-file-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.commit-file-table tbody tr:hover {
+  background: #f7f5f0;
+}
+
+.commit-file-status {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-weight: 700;
+}
+
+.commit-file-status.status-D {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.commit-file-status.status-A {
+  background: var(--green-soft);
+  color: var(--green-deep);
+}
+
+.commit-file-lines {
+  font-family: var(--mono);
+  text-align: right;
+}
+
+.commit-file-lines.added {
+  color: var(--green-deep);
+}
+
+.commit-file-lines.removed {
+  color: var(--red);
+}
+
+.commit-file-table tbody tr[data-commit-file-path] {
+  cursor: pointer;
+}
+
+.side-diff-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.side-diff-panes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.side-diff-pane {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #2f4039;
+  border-radius: var(--radius-sm);
+  background: #18231f;
+}
+
+.side-diff-pane-head {
+  padding: 6px 10px;
+  border-bottom: 1px solid #2f4039;
+  background: #1d2b25;
+  color: #9fc0b0;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.side-diff-scroll {
+  overflow: auto;
+  max-height: 38vh;
+  min-height: 140px;
+}
+
+.side-diff-code-pane {
+  margin: 0;
+  padding: 6px 0;
+  color: #d9e2dd;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.6;
+  tab-size: 2;
+}
+
+.side-diff-row {
+  display: flex;
+  min-width: max-content;
+  white-space: pre;
+}
+
+.side-diff-row-empty {
+  min-height: calc(10px * 1.6);
+}
+
+.side-diff-num {
+  flex: 0 0 40px;
+  padding-right: 8px;
+  color: #6d8a7b;
+  text-align: right;
+  user-select: none;
+}
+
+.side-diff-code {
+  padding: 0 10px 0 4px;
+}
+
+.side-diff-row-modified {
+  background: rgba(122, 138, 168, 0.22);
+}
+
+.side-diff-row-added {
+  background: rgba(44, 151, 108, 0.24);
+  color: #b9edd7;
+}
+
+.side-diff-row-removed {
+  background: rgba(199, 80, 66, 0.24);
+  color: #f4c7c0;
+}
+
+.side-diff-empty {
+  padding: 18px 12px;
+  color: #9fc0b0;
+  font-size: 11px;
+  text-align: center;
+}
+
+.commit-file-editor {
+  display: flex;
+  min-height: 240px;
+  flex-direction: column;
+  margin-top: 12px;
+  overflow: hidden;
+  border: 1px solid #2f4039;
+  border-radius: var(--radius-sm);
+  background: #18231f;
+}
+
+.commit-file-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-bottom: 1px solid #2f4039;
+  color: #d9e2dd;
+  font-size: 11px;
+}
+
+.commit-file-editor-head .editor-dirty {
+  color: #8fd3ae;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.commit-file-editor-head .editor-dirty.dirty {
+  color: #e9bf79;
+}
+
+.commit-file-textarea {
+  min-height: 210px;
+  flex: 1;
+}
+
 .context-view-tabs {
   position: sticky;
   z-index: 6;
@@ -2962,7 +3309,7 @@ body.is-resizing * {
   border-radius: 4px;
   background: transparent;
   color: var(--ink-muted);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
 }
 
@@ -2997,7 +3344,7 @@ body.is-resizing * {
   border-radius: 3px;
   background: transparent;
   color: var(--ink-muted);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
 }
 
@@ -3022,6 +3369,21 @@ body.is-resizing * {
   display: grid;
   align-items: stretch;
   padding: 5px 0;
+  cursor: pointer;
+}
+
+.context-history-row:hover {
+  background: #f1efe8;
+}
+
+.context-history-row.selected {
+  background: var(--green-soft);
+  box-shadow: inset 3px 0 0 var(--green);
+}
+
+.context-history-row.selected .context-history-subject {
+  color: var(--green-deep);
+  font-weight: 700;
 }
 
 .context-history-graph {
@@ -3056,7 +3418,7 @@ body.is-resizing * {
   align-items: flex-start;
   flex-wrap: wrap;
   gap: 3px 5px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1.4;
 }
@@ -3078,7 +3440,7 @@ body.is-resizing * {
   background: var(--green-soft);
   color: var(--green-deep);
   font-family: var(--mono);
-  font-size: 7px;
+  font-size: 9px;
   font-weight: 600;
   line-height: 1.4;
   cursor: context-menu;
@@ -3109,11 +3471,11 @@ body.is-resizing * {
   gap: 4px;
   margin-top: 2px;
   color: var(--ink-muted);
-  font-size: 8px;
+  font-size: 10px;
 }
 
 .context-history-meta .commit-hash {
-  font-size: 8px;
+  font-size: 10px;
 }
 
 .context-commit-row {
@@ -3244,7 +3606,7 @@ body.is-resizing * {
   border: 0;
   outline: 0;
   background: transparent;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .branch-search-field input::placeholder {
@@ -3269,7 +3631,7 @@ body.is-resizing * {
   border-radius: 3px;
   background: transparent;
   color: var(--ink-soft);
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
 }
 
@@ -3281,7 +3643,7 @@ body.is-resizing * {
 .branch-selection-bar #branchSelectionCount {
   overflow: hidden;
   color: var(--ink-muted);
-  font-size: 8px;
+  font-size: 10px;
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3301,7 +3663,7 @@ body.is-resizing * {
   gap: 5px;
   padding: 5px 6px;
   border-radius: var(--radius-sm);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .branch-row:hover {
@@ -3375,7 +3737,7 @@ body.is-resizing * {
 .branch-meta {
   overflow: hidden;
   color: var(--ink-muted);
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 400;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3539,7 +3901,7 @@ body.is-resizing * {
   border-radius: 3px;
   background: #cfe6da;
   color: var(--green-deep);
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
 }
 
@@ -3549,7 +3911,7 @@ body.is-resizing * {
   gap: 6px;
   padding: 8px 4px;
   color: var(--ink-muted);
-  font-size: 9px;
+  font-size: 10px;
   line-height: 1.45;
 }
 
@@ -3570,7 +3932,7 @@ body.is-resizing * {
 .stash-ref {
   color: var(--blue);
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
 }
 
@@ -3579,7 +3941,7 @@ body.is-resizing * {
   margin-top: 4px;
   overflow: hidden;
   color: var(--ink-soft);
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1.4;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -3590,7 +3952,7 @@ body.is-resizing * {
   border-radius: 3px;
   background: #f0eee8;
   color: var(--ink-soft);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .stash-row button:hover {
@@ -3611,7 +3973,7 @@ body.is-resizing * {
   align-items: center;
   gap: 5px;
   color: var(--ink);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
 }
 
@@ -3627,7 +3989,7 @@ body.is-resizing * {
   overflow: hidden;
   color: var(--ink-muted);
   font-family: var(--mono);
-  font-size: 8px;
+  font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

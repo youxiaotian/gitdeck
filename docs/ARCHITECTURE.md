@@ -26,7 +26,7 @@ Node HTTP 服务（server.js）
 - 提供 `public/index.html`、`public/app.js` 和 `public/styles.css`。
 - 实现工作区、仓库、目录扫描、文件、Diff 和 Git 动作 API。
 - 通过 `acquireRepositoryLock()` 将同一仓库的修改动作串行化。
-- 在 Windows 上打开资源管理器或终端。
+- 在 Windows 上打开资源管理器、终端、TortoiseGit 或 VS Code。
 
 ### `src/repository-store.js`
 

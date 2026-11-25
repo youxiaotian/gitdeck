@@ -7,17 +7,19 @@
 **用户行为**
 
 - 创建、重命名、删除和切换工作区。
+- 重命名有两个入口：工作区下拉里每行的铅笔直接行内改名（Enter / 失焦 / 确认按钮保存，Esc 取消），以及「管理工作区」弹窗里的重命名表单。
 - 工作区是左侧仓库列表的当前分组。
 - 一个仓库可以同时归属多个工作区（自由组合），每个工作区有独立的排序。
 - 删除工作区会摘除仓库对该工作区的归属，仓库保留在其他工作区或移动到兜底工作区，不会删除磁盘目录。
 - 当前工作区记录在浏览器本地存储中。
+- 中间文件树与右侧面板（提交历史 / 分支 / Stash / 远端）使用同一套字号层级：主体 11px、辅助 10px、标记 9px。
 
 **实现位置**
 
 - 存储：`RepositoryStore.loadState()`、`saveState()`、`workspaceId()`。
 - 服务端：`/api/workspaces`、`createWorkspace()`、`renameWorkspace()`、`deleteWorkspace()`。
-- 前端：`setActiveWorkspace()`、`renderWorkspacePicker()`、`openWorkspacesModal()`、`openWorkspaceNameModal()`。
-- DOM：`#workspacePicker`、`#workspaceSwitcher`、`#workspaceDropdown`、`#workspaceDropdownList`。
+- 前端：`setActiveWorkspace()`、`renderWorkspacePicker()`、`workspacePickerRowHtml()`、`startInlineWorkspaceRename()` / `cancelInlineWorkspaceRename()` / `commitInlineWorkspaceRename()`、`openWorkspacesModal()`、`openWorkspaceNameModal()`。
+- DOM：`#workspacePicker`、`#workspaceSwitcher`、`#workspaceDropdown`、`#workspaceDropdownList`；行内重命名用 `.workspace-dropdown-row` 上的 `[data-workspace-inline-rename]` / `[data-workspace-name-input]` / `[data-workspace-rename-confirm]`。
 
 ## 仓库接入
 
@@ -180,18 +182,22 @@
 - 图线为 TortoiseGit 风格 SVG 泳道图：彩色泳道竖线、提交圆点、合并弧线；泳道按拓扑序自动分配与压缩。
 - 所有分支模式显示分支/远端/标签徽标：本地分支绿色（当前检出分支实心绿）、远端分支棕黄、标签紫色。
 - 提交历史显示主题、短哈希、作者和相对时间。
+- 点击提交树（或中栏提交历史）的任一节点会锁定高亮该行，自动切到中栏「提交详情」：上方显示提交哈希、主题、作者、父提交与变更统计，中部是完整提交说明，下方是 TortoiseGit 风格变更文件表格（Path / Extension / Status / Lines added / Lines removed）。切换仓库会清空选区。
+- 详情页的「查看完整差异」沿用原右键菜单的差异弹窗。
+- **双击变更文件表格的某一行**会弹出 TortoiseGitMerge 风格的对照窗口：上方左右两栏分别是父提交和当前提交的整份文件，逐行对齐、改动行用中性底色、真正变化的整词用红/绿高亮；新增或删除的文件只显示单侧。
+- 对照窗口下方显示该文件**工作区最新文本**，可直接修改并点「保存最新内容」（或 Ctrl+S）写回磁盘，保留 SHA-256 冲突检测；「放弃修改」恢复原文，未保存时关闭窗口会先提示。
 - Stash 与远端信息始终保留在下方。
 
 **实现位置**
 
-- 状态：`contextView`、`contextHistoryScope`、`contextHistory`
-- 接口：`GET /api/repositories/:id/history`（返回 `hash` + `parents`，不再返回 ASCII 图线）
-- 服务端：`getCommitHistory()`、`parseCommitHistory()`
+- 状态：`contextView`、`contextHistoryScope`、`contextHistory`；点选选区 `selectedCommit`，详情 `commitDetail` / `commitDetailKey` / `commitDetailRequest`
+- 接口：`GET /api/repositories/:id/history`（返回 `hash` + `parents`，不再返回 ASCII 图线）、`GET /api/repositories/:id/commit-detail`（提交元信息 + 逐文件状态与增删行数）、`GET /api/repositories/:id/commit-file`（提交前后两个版本的全文）
+- 服务端：`getCommitHistory()`、`parseCommitHistory()`、`getCommitDetail()`、`parseCommitDetail()`、`getCommitFileContent()`、`commitFileVersion()`
 - 前端：`ensureContextHistory()`、`renderContextHistory()`、
   `buildHistoryGraph()`（泳道分配）、`historyGraphSvg()`（SVG 绘制）、
-  `renderHistoryDecorations()`
+  `renderHistoryDecorations()`；点选 `selectCommitFromRow()` / `commitContextFromRow()`，详情 `renderCommitDetail()` / `ensureCommitDetail()`；双击文件 `openCommitFileDiff()` / `buildSideBySideRows()` / `renderSideDiffColumn()` / `saveCommitFileFromModal()`
 - DOM：`#contextHistorySection`、`#branchContextSection`、
-  `#contextCommitHistory`、`[data-context-view]`
+  `#contextCommitHistory`、`[data-context-view]`；`[data-repo-tab="commit"]`、`#commitDetailView`、`#commitDetailBody`、`.context-history-row.selected`、`[data-commit-file-path]`、`.side-diff-panes`、`#commitFileEditorInput`
 
 ## 分支标签右键菜单（参考 TortoiseGit）
 
@@ -252,6 +258,21 @@
 - `server.js` 的统一 catch 只对 `/api/` 失败记录；`src/routes.js` 的 `action` 分支把仓库名与动作名挂到错误上；新增 `GET /api/logs?limit=`（同样需要会话令牌，最多 300 条）。
 - 前端：`openLogPanel()`、`loadLogPanel()`、`renderLogPanel()`，复用 `openModal({ wide: true })`；`logRequest` 计数避免迟到响应回填到已关闭的弹窗。
 - **没有任何后台巡检**：只在请求真正失败时写文件，日志写入失败绝不影响接口响应。
+
+## VS Code 打开仓库目录
+
+**用户行为**
+
+- 在仓库工具栏点击 `VSCode`（位于「目录」按钮之前）。
+- 用 VS Code 打开当前仓库根目录，直接作为工作区文件夹加载。
+- 未安装 VS Code 时明确提示，界面不会把失败渲染成「没有数据」。
+
+**实现位置**
+
+- 动作：`openVSCode`
+- 服务端：`src/shell.js` 的 `openVSCode()` / `findVSCodeLauncher()`；优先用常见安装目录下的 `Code.exe`，再查 PATH 中的 `Code.exe`，最后才退回 `code.cmd`（经 `cmd.exe` 并把路径作为字面量参数引用）
+- 前端：仓库操作栏的 `data-repo-action="openVSCode"`，复用 `requestRepoAction()` 与统一 toast
+- 所有路径都作为独立 argv 传入，不构造 shell 命令字符串；`src/` 改动需要重新运行 `.\start.cmd`
 
 ## TortoiseGit 外部界面
 

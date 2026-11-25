@@ -15,7 +15,7 @@
 
 - 仓库操作栏；
 - 分支、同步和状态条；
-- 工作区/历史标签；
+- 工作区/提交历史/提交详情标签；
 - 变更文件目录树；
 - 目录树分隔条；
 - Diff/编辑器；
@@ -26,11 +26,12 @@
 
 | 区域 | 关键 ID / 选择器 |
 | --- | --- |
-| 工作区切换 | `#workspaceSwitcher`、`#workspaceDropdown`、`#workspaceDropdownList` |
+| 工作区切换 | `#workspaceSwitcher`、`#workspaceDropdown`、`#workspaceDropdownList`、行 `.workspace-dropdown-row`、行内重命名按钮 `[data-workspace-inline-rename]`、输入框 `[data-workspace-name-input]`、确认按钮 `[data-workspace-rename-confirm]` |
 | 添加仓库 | `[data-action="add-repository"]` |
 | 仓库搜索 | `#repoSearch` |
 | 仓库列表 | `#repoList`、行 `[data-open-repo]` |
 | 仓库拖拽排序 | `[data-reorder-repo]`、`.repo-drag-handle` |
+| VSCode | `[data-repo-action="openVSCode"]` |
 | TortoiseGit | `[data-repo-action="openTortoiseGit"]` |
 | 仓库批量操作 | `[data-bulk-action]`、`[data-bulk-remove]` |
 | 文件筛选 | `[data-file-filter]` |
@@ -43,7 +44,10 @@
 | 分支搜索 | `#branchSearch` |
 | 分支列表 | `#branchList`、行 `[data-branch-row]`、复选框 `[data-branch-select]` |
 | 右侧视图切换 | `[data-context-view]` |
-| 右侧提交历史 | `#contextHistorySection`、`#contextCommitHistory`、`.context-history-row[data-commit-hash]` |
+| 右侧提交历史 | `#contextHistorySection`、`#contextCommitHistory`、`.context-history-row[data-commit-hash]`、锁定行 `.context-history-row.selected` |
+| 中栏提交历史 | `[data-repo-tab="history"]`、`#historyView`、`#commitTimeline`、`.commit-row[data-commit-hash].selected` |
+| 中栏提交详情 | `[data-repo-tab="commit"]`、`#commitDetailView`、`#commitDetailHash`、`#commitDetailMeta`、`#commitDetailBody`、`.commit-file-table`、行 `[data-commit-file-path]`、`[data-action="commit-detail-patch"]` |
+| 提交文件并排对照弹窗 | `.side-diff-panes` / `.side-diff-pane` / `.side-diff-scroll` / `.side-diff-row`（`-equal/-modified/-added/-removed`）、`mark.diff-inline-del/add`、`.commit-file-editor`、`#commitFileEditorInput`、`[data-modal-action="commit-file-save\|commit-file-revert"]` |
 | 历史分支徽标 | `.context-history-decoration[data-ref][data-ref-full][data-ref-kind]` |
 | 历史范围切换 | `[data-history-scope="current|all"]` |
 | 分支删除弹窗 | `[data-modal-action="delete-branches"]`、`#forceDeleteBranches` |
@@ -78,6 +82,7 @@
 ### 工作区和仓库状态
 
 - `repositories`、`workspaces`、`activeWorkspaceId`
+- `workspaceEditingId`（正在行内重命名的工作区）、`workspaceRenameBusy`（保存请求进行中）
 - `summaries`、`errors`、`busyRepositories`
 - `selectedId`、`detail`、`detailLoading`、`refreshing`
 - 拖拽排序：`draggingRepoId`、`dragOverRepoId`、`dragOverPosition`
@@ -100,6 +105,9 @@
 - `contextView`：默认 `history`，可切换为 `branches`
 - `contextHistoryScope`：默认 `all`，可切换为 `current`
 - `contextHistory`、`contextHistoryLoading`、`contextHistoryKey`
+- `selectedCommit`：`{ repoId, hash, shortHash, subject, author, date }`，提交树点选后锁定的选区；切仓库清空
+- `commitDetail`、`commitDetailLoading`、`commitDetailKey`、`commitDetailRequest`：中栏详情数据与请求竞态控制
+- `commitFileModal`：`{ repoId, hash, path, status, before, after, content, originalContent, latestHash, lineEnding, dirty, loading, error, latestError }`；`commitFileRequest` 失效在途请求，`commitFileOpenedAt` 给双击双通道去重
 
 ### 弹窗和工具状态
 
@@ -144,7 +152,8 @@ render()
 
 - `data-action`
 - `data-modal-action`
-- `data-workspace-switch`、`data-workspace-rename`、
+- `data-workspace-switch`、`data-workspace-inline-rename`、
+  `data-workspace-rename-confirm`、`data-workspace-rename`、
   `data-workspace-delete`、`data-workspace-move`
 - `data-repo-action`
 - `data-repo-menu`
@@ -193,7 +202,8 @@ render()
 - 点击 `#workspaceSwitcher` 展开或收起。
 - 点击 `#workspacePicker` 外部自动关闭。
 - `data-workspace-switch` 项切换工作区并保存到本地存储。
-- 菜单底部有“新建工作区”和“管理工作区”。
+- 每行右侧有独立铅笔按钮 `[data-workspace-inline-rename]`（与「切换」按钮同级，不嵌套 button），点击后该行切换成输入框：Enter、点确认按钮或失焦即保存，Esc 取消；保存走 `PATCH /api/workspaces/:id`，成功后立即更新切换器名称与下拉列表，失败保留原名并弹错误提示。重名、空名、保存中重复触发都不会发多余请求。
+- 菜单底部有“新建工作区”和“管理工作区”；「管理工作区」弹窗里的铅笔仍打开原来的重命名表单，两条入口共用同一后端接口。
 - 工作区下方有全宽“添加仓库到当前工作区”按钮。
 
 ## 仓库拖拽排序
@@ -214,6 +224,17 @@ render()
 - 提交历史最多请求 100 条。
 - 后端用 `git log --topo-order` 返回结构化行（`hash` / `parents` / `%D` 装饰），不再返回 ASCII 图线。
 - 前端 `buildHistoryGraph()` 按拓扑序分配泳道、`historyGraphSvg()` 绘制多色 SVG 轨道；`renderHistoryDecorations()` 解析 `%D` 并写入 `data-ref*`。
+
+## 提交树点选与提交详情
+
+- 右侧提交树行和中栏提交历史行都带 `data-commit-hash`，左键点击任意位置调用 `selectCommitFromRow()`：写入 `state.selectedCommit`、切换 `[data-repo-tab="commit"]`，并立即重绘提交树显示锁定高亮（`.selected` + `aria-selected="true"`）。
+- 中栏「提交详情」用 `ensureCommitDetail()` 调 `GET /api/repositories/:id/commit-detail?hash=`，同一提交只请求一次；切换提交或仓库会让在途响应失效。
+- 详情区参考 TortoiseGit：顶部提交哈希/主题/作者/父提交/变更统计，中部完整提交说明，下方 `Path / Extension / Status / Lines added / Lines removed` 表格；二进制文件行数显示 `—`。
+- 点击「查看完整差异」仍走原有 `GET commit` 与 `pre.commit-patch` 弹窗，不重复实现补丁渲染。
+- 接口 404 等失败显示「提交详情读取失败 + 重启指引」，不会渲染成「没有变更文件」。
+- **双击变更文件表格的任一行**打开 TortoiseGitMerge 风格弹窗：上半左右并排显示父提交 / 当前提交的整份文件，整行 LCS 对齐后按词级相似度配对修改行（`buildSideBySideRows()` + `inlineDiffSegments()`），保留了 TortoiseGitMerge 的中性 modified 底色与增删整词高亮；新增/删除文件只显示单侧。
+- 弹窗底部显示**工作区最新文本**并可编辑；「保存最新内容」与 Ctrl+S 都走 `POST /file` + 磁盘 SHA-256 `expectedHash`，冲突明确报错；「放弃修改」恢复原文。未保存时关闭弹窗（Esc / 关闭按钮 / 点遮罩）只提示，不静默丢弃。
+- 双击入口同时挂 `dblclick` 与 click 的 `event.detail >= 2` 兜底，单击不重建表格 DOM，800ms 去重避免弹窗打开两次。超 1200 行的文件只并排显示前 1200 行，底部编辑器仍是全文。
 
 ## 提交历史分支标签右键菜单
 
@@ -257,7 +278,7 @@ render()
 
 ## 交互安全
 
-- 按 Escape 关闭弹窗；移除常用目录的确认层优先于目录选择器，先收确认层而不是关掉整个选择器。
+- 按 Escape 关闭弹窗；工作区行内重命名时 Escape 只取消本次编辑、保留下拉；移除常用目录的确认层优先于目录选择器，先收确认层而不是关掉整个选择器。
 - 主弹窗关闭时同时关闭嵌套目录选择器。
 - 编辑器有未保存内容时阻止或确认切换。
 - 破坏性操作使用危险样式和明确确认文案；移除常用目录必须确认后才发 `DELETE`，取消 / Esc / 点外侧均不删除。

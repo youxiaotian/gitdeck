@@ -77,6 +77,8 @@
 
 必须放进去的东西：测试用 Git 仓库与裸远端、CDP / 无头 Chrome 探针脚本与 `--user-data-dir`、截图、临时备份、探针日志、一次性生成的验证脚本。
 
+**CDP / 无头 Chrome 验证只复用一个固定 profile**：`<repo>/.workbuddy/scratch/cdp-profile/`，不要为每次验证新建 `--user-data-dir`。清理时只用 `clean-scratch.js --path` 精确删自己写的少量探针脚本，**不要删 profile 目录本身**。一个 Chrome profile 会生成上千个缓存文件，整体删除一次就超过 `sandbox.safeDeleteBulkThreshold`（500），触发 `file-safety.bulk-delete.needs-approval`；这不是项目需要，纯属验证方式造成的无谓审批。
+
 - **禁止**在项目根目录散落 `.tmp-*`、`.ui-*`、`.chrome-*`、`.commit-*` 等临时目录。
 - **禁止**在 `<repo>` 之外创建测试仓库或临时目录（包括父目录、用户目录、系统临时目录）。
 - 用 `node tools/clean-scratch.js --new <prefix>` 在 `<repo>/.workbuddy/scratch/` 内创建唯一临时目录，拿到的路径始终在 `<repo>` 内。

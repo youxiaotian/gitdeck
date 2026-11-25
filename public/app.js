@@ -26,6 +26,16 @@
     contextHistoryLoading: false,
     contextHistoryKey: "",
     contextHistoryRequest: 0,
+    // 提交树点选后锁定的提交，以及中栏「提交详情」页的竞态控制。
+    selectedCommit: null,
+    commitDetail: null,
+    commitDetailLoading: false,
+    commitDetailKey: "",
+    commitDetailRequest: 0,
+    // 提交详情页双击文件后的并排对照弹窗；编辑器状态与主预览区完全隔离。
+    commitFileModal: null,
+    commitFileRequest: 0,
+    commitFileOpenedAt: 0,
     fileFilter: "all",
     solutionFilter: false,
     // 解决方案只扫描当前选中仓库根目录第一层的 .sln，结果按仓库 id 缓存：
@@ -55,6 +65,9 @@
     pendingBranchDeletion: [],
     workspaceNameMode: "",
     workspaceRenameId: "",
+    // 工作区下拉的行内重命名：只记录正在编辑的工作区，避免整组下拉重建。
+    workspaceEditingId: "",
+    workspaceRenameBusy: false,
     moveRepositoryId: "",
     previewMode: "diff",
     previewKey: "",
@@ -156,6 +169,10 @@
     filePreview: document.getElementById("filePreview"),
     changesView: document.getElementById("changesView"),
     historyView: document.getElementById("historyView"),
+    commitDetailView: document.getElementById("commitDetailView"),
+    commitDetailHash: document.getElementById("commitDetailHash"),
+    commitDetailMeta: document.getElementById("commitDetailMeta"),
+    commitDetailBody: document.getElementById("commitDetailBody"),
     changesTabCount: document.getElementById("changesTabCount"),
     commitTimeline: document.getElementById("commitTimeline"),
     historyCount: document.getElementById("historyCount"),
@@ -211,6 +228,7 @@
     openExplorer: "已打开目录",
     openTerminal: "已打开终端",
     openTortoiseGit: "已打开 TortoiseGit",
+    openVSCode: "已用 VS Code 打开",
     openVisualStudio: "已用 Visual Studio 打开",
     checkoutRef: "引用切换完成",
     checkoutCommit: "已切换到此提交",
@@ -427,6 +445,17 @@
         closeWorkspaceDropdown();
       }
     });
+    // 行内重命名：离开输入框即保存（与 Enter / 确认按钮同一条路径），Esc 才取消。
+    elements.workspaceDropdownList.addEventListener("focusout", (event) => {
+      const input = event.target.closest?.("[data-workspace-name-input]");
+      if (
+        !input ||
+        state.workspaceEditingId !== input.dataset.workspaceNameInput
+      ) {
+        return;
+      }
+      commitInlineWorkspaceRename(state.workspaceEditingId);
+    });
     elements.branchSearch.addEventListener("input", (event) => {
       state.branchSearch = event.target.value.trim().toLowerCase();
       state.branchSelection.clear();
@@ -520,6 +549,19 @@
       }
       openInVisualStudio(filePath);
     });
+    // 提交详情变更文件表格：双击文件行打开 TortoiseGit 风格并排对照。
+    elements.commitDetailBody.addEventListener("dblclick", (event) => {
+      const fileRow = event.target.closest("[data-commit-file-path]");
+      if (!fileRow || !state.selectedCommit) {
+        return;
+      }
+      openCommitFileDiff(
+        state.selectedCommit,
+        fileRow.dataset.commitFilePath,
+        fileRow.dataset.commitFileStatus
+      );
+    });
+    elements.modalBody.addEventListener("input", handleCommitFileEditorInput);
     elements.solutionSearchInput?.addEventListener("input", (event) => {
       state.solutionSearch = event.target.value || "";
       renderChanges(state.detail?.summary);
@@ -1092,13 +1134,69 @@
     }
   }
 
+  // 行内重命名的一行 HTML。保持为纯函数，便于测试直接加载真实源码断言。
+  // 编辑态不再渲染切换按钮，避免在 <button> 里嵌输入框。
+  function workspacePickerRowHtml(workspace, count, active, editing) {
+    const label = escapeHtml(workspace.name);
+    const rowClass = `workspace-dropdown-row ${active ? "active" : ""} ${
+      editing ? "editing" : ""
+    }`;
+    if (editing) {
+      return `
+        <div class="${rowClass}" data-workspace-row="${workspace.id}">
+          <div class="workspace-dropdown-item editing">
+            ${icon("layers")}
+            <input
+              class="workspace-name-input"
+              data-workspace-name-input="${workspace.id}"
+              value="${label}"
+              maxlength="60"
+              aria-label="工作区名称"
+              autocomplete="off"
+            />
+            <span class="workspace-dropdown-item-count">${count}</span>
+          </div>
+          <button
+            class="workspace-dropdown-rename confirm"
+            type="button"
+            data-workspace-rename-confirm="${workspace.id}"
+            aria-label="保存 ${label} 的名称"
+            title="保存名称"
+          >${icon("check")}</button>
+        </div>
+      `;
+    }
+    return `
+      <div class="${rowClass}" data-workspace-row="${workspace.id}">
+        <button
+          class="workspace-dropdown-item"
+          type="button"
+          role="menuitem"
+          data-workspace-switch="${workspace.id}"
+        >
+          ${active ? icon("check") : icon("layers")}
+          <span class="workspace-dropdown-item-name">${label}</span>
+          <span class="workspace-dropdown-item-count">${count}</span>
+        </button>
+        <button
+          class="workspace-dropdown-rename"
+          type="button"
+          data-workspace-inline-rename="${escapeHtml(workspace.id)}"
+          aria-label="重命名 ${label}"
+          title="重命名"
+        >${icon("pencil")}</button>
+      </div>
+    `;
+  }
+
   function renderWorkspacePicker(activeRepositories) {
     const optionData = state.workspaces.map((workspace) => ({
       id: workspace.id,
       name: workspace.name,
       count: state.repositories.filter(
         (repository) => isRepoInWorkspace(repository, workspace.id)
-      ).length
+      ).length,
+      editing: workspace.id === state.workspaceEditingId
     }));
     const activeWorkspace = getActiveWorkspace();
     elements.activeWorkspaceName.textContent =
@@ -1108,34 +1206,98 @@
     );
     const signature = JSON.stringify({
       activeWorkspaceId: state.activeWorkspaceId,
+      workspaceEditingId: state.workspaceEditingId,
       optionData
     });
     if (signature !== state.workspaceSelectSignature) {
-      elements.workspaceDropdownList.innerHTML = `
-        ${optionData
-          .map(
-            (workspace) => `
-              <button
-                class="workspace-dropdown-item ${
-                  workspace.id === state.activeWorkspaceId ? "active" : ""
-                }"
-                type="button"
-                role="menuitem"
-                data-workspace-switch="${workspace.id}"
-              >
-                ${
-                  workspace.id === state.activeWorkspaceId
-                    ? icon("check")
-                    : icon("layers")
-                }
-                <span class="workspace-dropdown-item-name">${escapeHtml(workspace.name)}</span>
-                <span class="workspace-dropdown-item-count">${workspace.count}</span>
-              </button>
-            `
+      elements.workspaceDropdownList.innerHTML = optionData
+        .map((workspace) =>
+          workspacePickerRowHtml(
+            workspace,
+            workspace.count,
+            workspace.id === state.activeWorkspaceId,
+            workspace.editing
           )
-          .join("")}
-      `;
+        )
+        .join("");
       state.workspaceSelectSignature = signature;
+    }
+    if (state.workspaceEditingId) {
+      const input = elements.workspaceDropdownList.querySelector(
+        '[data-workspace-name-input]'
+      );
+      input?.focus();
+      input?.select();
+    }
+  }
+
+  function refreshWorkspacePicker() {
+    state.workspaceSelectSignature = "";
+    renderWorkspacePicker(getActiveRepositories());
+  }
+
+  function startInlineWorkspaceRename(workspaceId) {
+    if (
+      state.workspaceRenameBusy ||
+      !state.workspaces.some((workspace) => workspace.id === workspaceId)
+    ) {
+      return;
+    }
+    state.workspaceEditingId = workspaceId;
+    refreshWorkspacePicker();
+  }
+
+  function cancelInlineWorkspaceRename() {
+    if (!state.workspaceEditingId) {
+      return;
+    }
+    state.workspaceEditingId = "";
+    refreshWorkspacePicker();
+  }
+
+  async function commitInlineWorkspaceRename(workspaceId) {
+    if (
+      state.workspaceRenameBusy ||
+      state.workspaceEditingId !== workspaceId
+    ) {
+      return;
+    }
+    const input = elements.workspaceDropdownList.querySelector(
+      `[data-workspace-name-input="${workspaceId}"]`
+    );
+    const name = input?.value.trim();
+    if (!name) {
+      showToast("请输入工作区名称", "名称不能为空。", "warning");
+      input?.focus();
+      return;
+    }
+    const workspace = state.workspaces.find(
+      (item) => item.id === workspaceId
+    );
+    if (!workspace) {
+      cancelInlineWorkspaceRename();
+      return;
+    }
+    if (name === workspace.name) {
+      cancelInlineWorkspaceRename();
+      return;
+    }
+    // 先把编辑态收掉：失焦、重复点确认按钮都不会再发第二次请求。
+    state.workspaceEditingId = "";
+    state.workspaceRenameBusy = true;
+    try {
+      const result = await api(`/api/workspaces/${encodeURIComponent(workspaceId)}`, {
+        method: "PATCH",
+        body: { name }
+      });
+      workspace.name = result.workspace.name;
+      refreshWorkspacePicker();
+      showToast("工作区已重命名", result.workspace.name, "success");
+    } catch (error) {
+      refreshWorkspacePicker();
+      showToast("工作区重命名失败", error.message, "error");
+    } finally {
+      state.workspaceRenameBusy = false;
     }
   }
 
@@ -1254,11 +1416,15 @@
     });
     elements.changesView.hidden = state.activeTab !== "changes";
     elements.historyView.hidden = state.activeTab !== "history";
+    elements.commitDetailView.hidden = state.activeTab !== "commit";
 
     if (state.activeTab === "changes") {
       renderChanges(summary);
-    } else {
+    } else if (state.activeTab === "history") {
       renderHistory(commits);
+    } else {
+      renderCommitDetail();
+      ensureCommitDetail();
     }
     renderContextView();
     ensureContextHistory();
@@ -2720,7 +2886,9 @@
     elements.commitTimeline.innerHTML = commits
       .map(
         (commit) => `
-          <article class="commit-row">
+          <article class="commit-row ${
+            isSelectedCommit(commit) ? "selected" : ""
+          }" data-commit-hash="${escapeHtml(commit.hash)}">
             <div class="commit-graph"><span class="commit-dot"></span></div>
             <div class="commit-main">
               <div class="commit-subject" title="${escapeHtml(commit.subject)}">
@@ -2738,6 +2906,235 @@
         `
       )
       .join("");
+  }
+
+  // ---- 提交树点选：TortoiseGit 风格的「上方选中 + 下方详情」 ----
+  // 右栏提交树和中栏历史列表共用同一个锁定选区，详情由后端结构化接口提供。
+  const COMMIT_FILE_STATUS_LABELS = {
+    A: "新增",
+    M: "修改",
+    D: "删除",
+    R: "重命名",
+    C: "复制",
+    T: "类型变更",
+    U: "冲突",
+    X: "未知"
+  };
+
+  function isSelectedCommit(row) {
+    return Boolean(
+      row &&
+        state.selectedCommit &&
+        state.selectedCommit.repoId === state.selectedId &&
+        state.selectedCommit.hash === row.hash
+    );
+  }
+
+  function commitDetailKey() {
+    const selected = state.selectedCommit;
+    return selected ? `${selected.repoId}:${selected.hash}` : "";
+  }
+
+  function renderCommitDetail() {
+    const selected = state.selectedCommit;
+    if (!selected || selected.repoId !== state.selectedId) {
+      elements.commitDetailHash.textContent = "未选择提交";
+      elements.commitDetailMeta.textContent = "";
+      elements.commitDetailBody.innerHTML = `
+        <div class="preview-placeholder">
+          ${icon("commit")}
+          <strong>从右侧提交树选择一个提交</strong>
+          <span>点选后会锁定高亮，并显示提交信息与变更文件。</span>
+        </div>
+      `;
+      return;
+    }
+
+    elements.commitDetailHash.textContent = `${selected.shortHash} · ${
+      selected.subject || "无提交说明"
+    }`;
+    elements.commitDetailHash.title = selected.hash;
+    elements.commitDetailMeta.textContent = formatDateTime(selected.date);
+
+    if (state.commitDetailLoading && !state.commitDetail) {
+      elements.commitDetailBody.innerHTML = `
+        <div class="preview-placeholder">
+          <strong>正在读取提交详情…</strong>
+        </div>
+      `;
+      return;
+    }
+    if (state.commitDetail?.error) {
+      elements.commitDetailBody.innerHTML = `
+        <div class="preview-placeholder preview-error">
+          <strong>提交详情读取失败</strong>
+          <span>${escapeHtml(state.commitDetail.error)}</span>
+          <span>请确认后端服务已重启到最新版本后重试。</span>
+        </div>
+      `;
+      return;
+    }
+
+    const detail = state.commitDetail;
+    if (!detail) {
+      elements.commitDetailBody.innerHTML = `
+        <div class="preview-placeholder">
+          <strong>正在读取提交详情…</strong>
+        </div>
+      `;
+      return;
+    }
+    const files = detail.files || [];
+    const added = files.reduce((sum, file) => sum + (file.added || 0), 0);
+    const removed = files.reduce((sum, file) => sum + (file.removed || 0), 0);
+    elements.commitDetailBody.innerHTML = `
+      <div class="commit-detail-summary">
+        <div><span>提交哈希</span><code>${escapeHtml(detail.hash)}</code></div>
+        <div><span>作者</span><strong>${escapeHtml(detail.author || selected.author)}</strong></div>
+        <div><span>父提交</span><code>${
+          detail.parents?.length
+            ? detail.parents.map((parent) => escapeHtml(parent.slice(0, 12))).join(" · ")
+            : "根提交"
+        }</code></div>
+        <div><span>变更统计</span><strong>${files.length} 个文件 · +${added} / -${removed}</strong></div>
+      </div>
+      <pre class="commit-detail-message">${escapeHtml(
+        detail.message || selected.subject
+      )}</pre>
+      <div class="commit-detail-table-head">
+        <h4>变更文件</h4>
+        <button type="button" class="text-button" data-action="commit-detail-patch">
+          查看完整差异
+        </button>
+      </div>
+      <div class="commit-detail-table-wrap">
+        <table class="commit-file-table">
+          <thead>
+            <tr>
+              <th>Path</th>
+              <th>Extension</th>
+              <th>Status</th>
+              <th>Lines added</th>
+              <th>Lines removed</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              files.length
+                ? files
+                    .map(
+                      (file) => `
+                        <tr data-commit-file-path="${escapeHtml(
+                          file.path
+                        )}" data-commit-file-status="${escapeHtml(
+                        file.status
+                      )}" title="双击查看并排差异并编辑最新内容">
+                          <td title="${escapeHtml(file.path)}">${escapeHtml(
+                        file.path
+                      )}</td>
+                          <td>${escapeHtml(file.extension || "—")}</td>
+                          <td><span class="commit-file-status status-${
+                            file.status
+                          }">${escapeHtml(
+                        COMMIT_FILE_STATUS_LABELS[file.status] || file.status || "未知"
+                      )}</span></td>
+                          <td class="commit-file-lines added">${
+                            file.added === null ? "—" : file.added
+                          }</td>
+                          <td class="commit-file-lines removed">${
+                            file.removed === null ? "—" : file.removed
+                          }</td>
+                        </tr>
+                      `
+                    )
+                    .join("")
+                : `<tr><td colspan="5">这个提交没有文件变更（可能是空提交或合并提交）。</td></tr>`
+            }
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  async function ensureCommitDetail() {
+    const selected = state.selectedCommit;
+    if (!selected || selected.repoId !== state.selectedId) {
+      return;
+    }
+    const key = commitDetailKey();
+    if (
+      !key ||
+      (key === state.commitDetailKey &&
+        (state.commitDetail || state.commitDetailLoading))
+    ) {
+      renderCommitDetail();
+      return;
+    }
+
+    state.commitDetailKey = key;
+    state.commitDetail = null;
+    state.commitDetailLoading = true;
+    const requestId = ++state.commitDetailRequest;
+    renderCommitDetail();
+    try {
+      const result = await api(
+        `/api/repositories/${selected.repoId}/commit-detail?hash=${encodeURIComponent(
+          selected.hash
+        )}`
+      );
+      if (
+        requestId !== state.commitDetailRequest ||
+        key !== state.commitDetailKey
+      ) {
+        return;
+      }
+      state.commitDetail = result;
+    } catch (error) {
+      if (
+        requestId !== state.commitDetailRequest ||
+        key !== state.commitDetailKey
+      ) {
+        return;
+      }
+      state.commitDetail = { error: error.message };
+    } finally {
+      if (
+        requestId === state.commitDetailRequest &&
+        key === state.commitDetailKey
+      ) {
+        state.commitDetailLoading = false;
+        renderCommitDetail();
+      }
+    }
+  }
+
+  function commitContextFromRow(rowElement) {
+    const hash = rowElement.dataset.commitHash || "";
+    const row =
+      (state.contextHistory?.rows || []).find((item) => item.hash === hash) ||
+      (state.detail?.commits || []).find((item) => item.hash === hash);
+    if (!row || !state.selectedId) {
+      return null;
+    }
+    return {
+      repoId: state.selectedId,
+      hash: row.hash,
+      shortHash: row.shortHash || row.hash.slice(0, 7),
+      subject: row.subject || "",
+      author: row.author || "",
+      date: row.date || ""
+    };
+  }
+
+  function selectCommitFromRow(rowElement) {
+    const context = commitContextFromRow(rowElement);
+    if (!context) {
+      return;
+    }
+    state.selectedCommit = context;
+    state.activeTab = "commit";
+    renderRepositoryView();
+    renderContextHistory();
   }
 
   function renderContextPanel() {
@@ -2839,8 +3236,12 @@
       .map((row, index) => {
         const graph = historyGraphSvg(lanes[index], maxLanes);
         return `
-          <article class="context-history-row" data-commit-hash="${escapeHtml(
+          <article class="context-history-row ${
+            isSelectedCommit(row) ? "selected" : ""
+          }" data-commit-hash="${escapeHtml(
             row.hash
+          )}" aria-selected="${isSelectedCommit(
+            row
           )}" style="--history-graph-width:${graphWidth}px">
             <span class="context-history-graph">${graph}</span>
             <div class="context-history-content">
@@ -3389,6 +3790,11 @@
     state.contextHistoryLoading = false;
     state.contextHistoryKey = "";
     state.contextHistoryRequest += 1;
+    state.selectedCommit = null;
+    state.commitDetail = null;
+    state.commitDetailLoading = false;
+    state.commitDetailKey = "";
+    state.commitDetailRequest += 1;
     state.fileFilter = "all";
     // 解决方案只跟当前仓库走：切换仓库时不关闭模式，立即重建当前仓库的列表。
     // fetchSolutions 内部会递增 solutionsRequest，让旧仓库的在途扫描失效。
@@ -3600,6 +4006,35 @@
     if (repoTab) {
       state.activeTab = repoTab.dataset.repoTab;
       renderRepositoryView();
+      return;
+    }
+
+    const commitPatchButton = event.target.closest(
+      '[data-action="commit-detail-patch"]'
+    );
+    if (commitPatchButton) {
+      if (state.selectedCommit) {
+        openCommitChanges(state.selectedCommit, "patch", "提交差异");
+      }
+      return;
+    }
+
+    const commitFileRow = event.target.closest("[data-commit-file-path]");
+    if (commitFileRow) {
+      // 单击不重建表格 DOM；双击走 dblclick 监听，detail>=2 作为输入设备兜底。
+      if (event.detail >= 2 && state.selectedCommit) {
+        openCommitFileDiff(
+          state.selectedCommit,
+          commitFileRow.dataset.commitFilePath,
+          commitFileRow.dataset.commitFileStatus
+        );
+      }
+      return;
+    }
+
+    const commitRow = event.target.closest("[data-commit-hash]");
+    if (commitRow) {
+      selectCommitFromRow(commitRow);
       return;
     }
 
@@ -3860,6 +4295,24 @@
       return;
     }
 
+    const inlineRename = event.target.closest("[data-workspace-inline-rename]");
+    if (inlineRename) {
+      startInlineWorkspaceRename(
+        inlineRename.dataset.workspaceInlineRename
+      );
+      return;
+    }
+
+    const renameConfirm = event.target.closest(
+      "[data-workspace-rename-confirm]"
+    );
+    if (renameConfirm) {
+      commitInlineWorkspaceRename(
+        renameConfirm.dataset.workspaceRenameConfirm
+      );
+      return;
+    }
+
     const workspaceSwitch = event.target.closest("[data-workspace-switch]");
     if (workspaceSwitch) {
       closeModal();
@@ -3956,13 +4409,43 @@
       target instanceof HTMLTextAreaElement ||
       target instanceof HTMLSelectElement;
 
+    if (
+      event.key === "Enter" &&
+      target instanceof HTMLInputElement &&
+      target.matches("[data-workspace-name-input]")
+    ) {
+      event.preventDefault();
+      commitInlineWorkspaceRename(target.dataset.workspaceNameInput);
+      return;
+    }
+
     if (event.key === "Escape") {
+      if (
+        target instanceof HTMLInputElement &&
+        target.matches("[data-workspace-name-input]")
+      ) {
+        event.preventDefault();
+        cancelInlineWorkspaceRename();
+        return;
+      }
       if (!elements.directoryConfirmBackdrop.hidden) {
         closeDirectoryFavoriteConfirm();
       } else if (!elements.directoryPickerBackdrop.hidden) {
         closeDirectoryPicker();
       } else if (!elements.modalBackdrop.hidden) {
-        closeModal();
+        // 并排对照里的编辑器有未保存内容时，Esc 只提示，不静默丢改动。
+        if (
+          state.modalType === "commit-file-diff" &&
+          state.commitFileModal?.dirty
+        ) {
+          showToast(
+            "有未保存的修改",
+            "请先保存，或点「放弃修改」后再关闭。",
+            "warning"
+          );
+        } else {
+          closeModal();
+        }
       } else if (!elements.workspaceDropdown.hidden) {
         closeWorkspaceDropdown();
       } else {
@@ -3975,17 +4458,26 @@
     if (
       (event.ctrlKey || event.metaKey) &&
       event.key.toLowerCase() === "s" &&
-      state.previewMode === "edit"
+      (state.previewMode === "edit" || state.modalType === "commit-file-diff")
     ) {
       event.preventDefault();
-      saveEditor();
+      if (state.modalType === "commit-file-diff") {
+        const saveButton = elements.modalFooter.querySelector(
+          '[data-modal-action="commit-file-save"]'
+        );
+        if (saveButton && !saveButton.disabled) {
+          saveCommitFileFromModal(saveButton);
+        }
+      } else {
+        saveEditor();
+      }
       return;
     }
 
     if (
       event.key === "Tab" &&
       target instanceof HTMLTextAreaElement &&
-      target.id === "codeEditor"
+      (target.id === "codeEditor" || target.id === "commitFileEditorInput")
     ) {
       event.preventDefault();
       const start = target.selectionStart;
@@ -5792,8 +6284,420 @@
       .join("");
   }
 
+  // ---- 提交文件并排对照（TortoiseGit 风格） ----
+  // 上方左右两栏是该提交的父版本 / 当前版本全文；下方是工作区最新文本的编辑器，
+  // 保存复用 GET/POST /file 的 SHA-256 冲突检测，不与主预览区的 editor 共用状态。
+  const MAX_SIDE_DIFF_LINES = 1200;
+
+  function splitSideDiffLines(text) {
+    const normalized = String(text || "").replaceAll("\r\n", "\n");
+    const lines = normalized.split("\n");
+    if (lines.length && lines[lines.length - 1] === "") {
+      lines.pop();
+    }
+    return lines;
+  }
+
+  // 整行 LCS 对齐：相等行同排，删除/插入行分列；相邻的删除/插入块再按
+  // 词级相似度配对成 modified 行，沿用 renderDiff() 的高亮语义。
+  function buildSideBySideRows(beforeText, afterText) {
+    const beforeLines = splitSideDiffLines(beforeText);
+    const afterLines = splitSideDiffLines(afterText);
+    const truncated =
+      beforeLines.length > MAX_SIDE_DIFF_LINES ||
+      afterLines.length > MAX_SIDE_DIFF_LINES;
+    const a = beforeLines.slice(0, MAX_SIDE_DIFF_LINES);
+    const b = afterLines.slice(0, MAX_SIDE_DIFF_LINES);
+    const n = a.length;
+    const m = b.length;
+    const dp = [];
+    for (let row = 0; row <= n; row += 1) {
+      dp.push(new Uint16Array(m + 1));
+    }
+    for (let i = n - 1; i >= 0; i -= 1) {
+      for (let j = m - 1; j >= 0; j -= 1) {
+        dp[i][j] =
+          a[i] === b[j]
+            ? dp[i + 1][j + 1] + 1
+            : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+
+    const ops = [];
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+      if (a[i] === b[j]) {
+        ops.push({ type: "equal", left: a[i], right: b[j], leftNo: i + 1, rightNo: j + 1 });
+        i += 1;
+        j += 1;
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        ops.push({ type: "remove", left: a[i], right: "", leftNo: i + 1, rightNo: 0 });
+        i += 1;
+      } else {
+        ops.push({ type: "add", left: "", right: b[j], leftNo: 0, rightNo: j + 1 });
+        j += 1;
+      }
+    }
+    while (i < n) {
+      ops.push({ type: "remove", left: a[i], right: "", leftNo: i + 1, rightNo: 0 });
+      i += 1;
+    }
+    while (j < m) {
+      ops.push({ type: "add", left: "", right: b[j], leftNo: 0, rightNo: j + 1 });
+      j += 1;
+    }
+
+    const rows = [];
+    let index = 0;
+    let pairBudget = MAX_INLINE_PAIRS;
+    while (index < ops.length) {
+      if (ops[index].type === "equal") {
+        const op = ops[index];
+        rows.push({
+          kind: "equal",
+          left: { no: op.leftNo, text: op.left },
+          right: { no: op.rightNo, text: op.right }
+        });
+        index += 1;
+        continue;
+      }
+      const start = index;
+      while (index < ops.length && ops[index].type !== "equal") {
+        index += 1;
+      }
+      const block = ops.slice(start, index);
+      const removes = [];
+      const adds = [];
+      block.forEach((op, offset) => {
+        (op.type === "remove" ? removes : adds).push({ op, offset });
+      });
+      const used = new Set();
+      const count = Math.min(removes.length, adds.length, pairBudget);
+      for (let k = 0; k < count; k += 1) {
+        const left = removes[k];
+        const right = adds[k];
+        if (
+          diffLineSimilarity(left.op.left, right.op.right) < MIN_INLINE_SIMILARITY
+        ) {
+          continue;
+        }
+        const segments = inlineDiffSegments(left.op.left, right.op.right);
+        if (!segments) {
+          continue;
+        }
+        used.add(left.offset);
+        used.add(right.offset);
+        pairBudget -= 1;
+        rows.push({
+          kind: "modified",
+          left: { no: left.op.leftNo, text: left.op.left, segments: segments.left },
+          right: { no: right.op.rightNo, text: right.op.right, segments: segments.right }
+        });
+      }
+      block.forEach((op, offset) => {
+        if (used.has(offset)) {
+          return;
+        }
+        rows.push(
+          op.type === "remove"
+            ? { kind: "removed", left: { no: op.leftNo, text: op.left }, right: null }
+            : { kind: "added", left: null, right: { no: op.rightNo, text: op.right } }
+        );
+      });
+    }
+    return { rows, truncated, beforeCount: beforeLines.length, afterCount: afterLines.length };
+  }
+
+  function renderSideDiffColumn(rows, side) {
+    return rows
+      .map((row) => {
+        const cell = row[side];
+        if (!cell) {
+          return `<div class="side-diff-row side-diff-row-empty"><span class="side-diff-num"></span><span class="side-diff-code"></span></div>`;
+        }
+        let content = escapeHtml(cell.text || " ");
+        if (cell.segments) {
+          const markClass = side === "left" ? "diff-inline-del" : "diff-inline-add";
+          content = cell.segments
+            .map((segment) =>
+              segment.changed
+                ? `<mark class="${markClass}">${escapeHtml(segment.text)}</mark>`
+                : escapeHtml(segment.text)
+            )
+            .join("");
+        }
+        return `<div class="side-diff-row side-diff-row-${row.kind}"><span class="side-diff-num">${
+          cell.no || ""
+        }</span><span class="side-diff-code">${content}</span></div>`;
+      })
+      .join("");
+  }
+
+  function renderCommitFileModal() {
+    const model = state.commitFileModal;
+    if (!model || state.modalType !== "commit-file-diff") {
+      return;
+    }
+    const statusLabel =
+      COMMIT_FILE_STATUS_LABELS[model.status] || model.status || "变更";
+    const header = `
+      <div class="side-diff-toolbar">
+        <span class="diff-file" title="${escapeHtml(model.path)}">${escapeHtml(
+      model.path
+    )}</span>
+        <span class="diff-kind">${escapeHtml(statusLabel)} · ${escapeHtml(
+      model.hash.slice(0, 7)
+    )}</span>
+      </div>
+    `;
+    if (model.error) {
+      elements.modalBody.innerHTML = `${header}
+        <div class="preview-placeholder preview-error">
+          <strong>提交文件读取失败</strong>
+          <span>${escapeHtml(model.error)}</span>
+          <span>请确认后端服务已重启到最新版本后重试。</span>
+        </div>`;
+    } else if (model.loading) {
+      elements.modalBody.innerHTML = `${header}
+        <div class="preview-placeholder"><strong>正在读取提交前后版本…</strong></div>`;
+    } else {
+      const aligned = buildSideBySideRows(
+        model.before?.text || "",
+        model.after?.text || ""
+      );
+      const beforePane = model.before?.exists
+        ? `<pre class="side-diff-code-pane">${renderSideDiffColumn(
+            aligned.rows,
+            "left"
+          )}</pre>`
+        : `<div class="side-diff-empty">父提交中没有这个文件（新增文件）</div>`;
+      const afterPane = model.after?.exists
+        ? `<pre class="side-diff-code-pane">${renderSideDiffColumn(
+            aligned.rows,
+            "right"
+          )}</pre>`
+        : `<div class="side-diff-empty">此提交中没有这个文件（已删除）</div>`;
+      const editor = model.latestError
+        ? `<div class="preview-placeholder preview-error">
+             <strong>工作区文件不可编辑</strong>
+             <span>${escapeHtml(model.latestError)}</span>
+           </div>`
+        : `<textarea class="code-editor commit-file-textarea" id="commitFileEditorInput" spellcheck="false">${escapeHtml(
+            model.content
+          )}</textarea>`;
+      elements.modalBody.innerHTML = `${header}
+        ${
+          aligned.truncated
+            ? `<p class="form-help">文件超过 ${MAX_SIDE_DIFF_LINES} 行，并排视图只显示前 ${MAX_SIDE_DIFF_LINES} 行；下方编辑器仍是完整内容。</p>`
+            : ""
+        }
+        <div class="side-diff-panes">
+          <section class="side-diff-pane">
+            <header class="side-diff-pane-head">父提交（旧） · ${
+              aligned.beforeCount
+            } 行</header>
+            <div class="side-diff-scroll">${beforePane}</div>
+          </section>
+          <section class="side-diff-pane">
+            <header class="side-diff-pane-head">当前提交（新） · ${
+              aligned.afterCount
+            } 行</header>
+            <div class="side-diff-scroll">${afterPane}</div>
+          </section>
+        </div>
+        <section class="commit-file-editor">
+          <div class="commit-file-editor-head">
+            <strong>最新文件内容（工作区）</strong>
+            <span class="editor-dirty" data-commit-file-dirty>${
+              model.dirty ? "未保存" : "已同步"
+            }</span>
+          </div>
+          ${editor}
+        </section>`;
+    }
+    updateCommitFileFooter();
+  }
+
+  function updateCommitFileFooter() {
+    const model = state.commitFileModal;
+    const save = elements.modalFooter.querySelector(
+      '[data-modal-action="commit-file-save"]'
+    );
+    const revert = elements.modalFooter.querySelector(
+      '[data-modal-action="commit-file-revert"]'
+    );
+    if (save) {
+      save.disabled = !model || Boolean(model.latestError) || !model.dirty;
+    }
+    if (revert) {
+      revert.disabled = !model || !model.dirty;
+    }
+  }
+
+  function handleCommitFileEditorInput(event) {
+    const model = state.commitFileModal;
+    if (
+      state.modalType !== "commit-file-diff" ||
+      !model ||
+      event.target?.id !== "commitFileEditorInput"
+    ) {
+      return;
+    }
+    model.content = event.target.value;
+    model.dirty = model.content !== model.originalContent;
+    const badge = elements.modalBody.querySelector("[data-commit-file-dirty]");
+    if (badge) {
+      badge.textContent = model.dirty ? "未保存" : "已同步";
+      badge.classList.toggle("dirty", model.dirty);
+    }
+    updateCommitFileFooter();
+  }
+
+  function openCommitFileDiff(context, filePath, status) {
+    const now = Date.now();
+    // dblclick 与 click(detail>=2) 双通道可能都触发，短时去重。
+    if (!context || !filePath || now - state.commitFileOpenedAt < 800) {
+      return;
+    }
+    state.commitFileOpenedAt = now;
+    const repoId = context.repoId || state.selectedId;
+    if (!repoId) {
+      return;
+    }
+    const hash = context.hash;
+    const requestId = ++state.commitFileRequest;
+    state.modalType = "commit-file-diff";
+    state.commitFileModal = {
+      repoId,
+      hash,
+      path: filePath,
+      status: status || "",
+      before: null,
+      after: null,
+      content: "",
+      originalContent: "",
+      latestHash: "",
+      lineEnding: "\n",
+      dirty: false,
+      loading: true,
+      error: "",
+      latestError: ""
+    };
+    openModal({
+      eyebrow: "提交文件对照",
+      title: filePath,
+      wide: true,
+      body: `<div class="preview-placeholder"><strong>正在读取提交前后版本…</strong></div>`,
+      footer: `
+        <button class="button button-quiet" type="button" data-modal-action="commit-file-revert" disabled>放弃修改</button>
+        <button class="button button-primary" type="button" data-modal-action="commit-file-save" disabled>保存最新内容</button>
+        <button class="button button-quiet" type="button" data-action="close-modal">关闭</button>
+      `
+    });
+    renderCommitFileModal();
+
+    Promise.all([
+      api(
+        `/api/repositories/${repoId}/commit-file?hash=${encodeURIComponent(
+          hash
+        )}&path=${encodeURIComponent(filePath)}`
+      ),
+      api(
+        `/api/repositories/${repoId}/file?path=${encodeURIComponent(filePath)}`
+      ).catch((error) => ({ latestError: error.message }))
+    ])
+      .then(([versions, latest]) => {
+        if (
+          requestId !== state.commitFileRequest ||
+          state.modalType !== "commit-file-diff" ||
+          elements.modalBackdrop.hidden
+        ) {
+          return;
+        }
+        const model = state.commitFileModal;
+        model.before = versions.before;
+        model.after = versions.after;
+        if (latest.latestError) {
+          model.latestError = latest.latestError;
+        } else {
+          model.content = latest.content;
+          model.originalContent = latest.content;
+          model.latestHash = latest.hash;
+          model.lineEnding = latest.lineEnding;
+        }
+        model.loading = false;
+        renderCommitFileModal();
+      })
+      .catch((error) => {
+        if (
+          requestId !== state.commitFileRequest ||
+          state.modalType !== "commit-file-diff" ||
+          elements.modalBackdrop.hidden
+        ) {
+          return;
+        }
+        state.commitFileModal.loading = false;
+        state.commitFileModal.error = error.message;
+        renderCommitFileModal();
+      });
+  }
+
+  async function saveCommitFileFromModal(button) {
+    const model = state.commitFileModal;
+    if (
+      !model ||
+      model.latestError ||
+      !model.dirty ||
+      state.modalType !== "commit-file-diff"
+    ) {
+      return;
+    }
+    await withModalButton(button, async () => {
+      const result = await api(`/api/repositories/${model.repoId}/file`, {
+        method: "POST",
+        body: {
+          path: model.path,
+          content: model.content,
+          expectedHash: model.latestHash,
+          lineEnding: model.lineEnding
+        }
+      });
+      model.latestHash = result.hash;
+      model.originalContent = model.content;
+      model.dirty = false;
+      if (result.summary && model.repoId === state.selectedId && state.detail) {
+        state.detail.summary = result.summary;
+        state.summaries.set(model.repoId, result.summary);
+        renderGlobalSummary();
+        renderRepoList();
+      }
+      renderCommitFileModal();
+      showToast("文件已保存", model.path, "success");
+    });
+  }
+
+  function revertCommitFileFromModal() {
+    const model = state.commitFileModal;
+    if (!model || !model.dirty) {
+      return;
+    }
+    model.content = model.originalContent;
+    model.dirty = false;
+    renderCommitFileModal();
+    showToast("已放弃修改", model.path, "success");
+  }
+
   async function handleModalAction(button) {
     const action = button.dataset.modalAction;
+    if (action === "commit-file-save") {
+      await saveCommitFileFromModal(button);
+      return;
+    }
+    if (action === "commit-file-revert") {
+      revertCommitFileFromModal();
+      return;
+    }
     if (action === "log-refresh") {
       await withModalButton(button, () => loadLogPanel(logRequest));
       return;
@@ -6780,6 +7684,17 @@
   }
 
   function closeModal() {
+    if (state.modalType === "commit-file-diff" && state.commitFileModal?.dirty) {
+      showToast(
+        "有未保存的修改",
+        "请先保存，或点「放弃修改」后再关闭。",
+        "warning"
+      );
+      return;
+    }
+    // 让在途的提交文件请求失效，并释放编辑器状态。
+    state.commitFileRequest += 1;
+    state.commitFileModal = null;
     if (!elements.directoryPickerBackdrop.hidden) {
       closeDirectoryPicker();
     }

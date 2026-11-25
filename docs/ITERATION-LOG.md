@@ -2,6 +2,56 @@
 
 本文件记录已经实现且用户可感知的迭代。新记录放在顶部；复杂功能可以在 `docs/features/` 下新增详细记录。
 
+## 2026-11-25 - 提交文件双击弹出 TortoiseGit 风格并排 diff 与底部编辑
+
+- 用户反馈：提交详情的变更文件表格里双击文件，要像 TortoiseGitMerge 那样弹出左右对照 diff；窗口最下面还要显示该文件最新文本，可以修改并保存。
+- 根因：中栏只有纯文本补丁弹窗（`GET commit` 的 `pre.commit-patch`），既没有逐文件并排视图，也没有在提交上下文里直接编辑工作区文件的能力；后端也没有「取提交前后两个版本全文」的接口。
+- 改动：
+  - 后端新增 `GET /api/repositories/:id/commit-file?hash=&path=`，`getCommitFileContent()` / `commitFileVersion()` 用 `git show hash:path` 与 `hash^:path` 返回两侧全文、存在性和行尾；路径走 `validateRepositoryPath()`，二进制 415、超 512 KB 413，新增/删除/根提交按单侧返回。
+  - 前端变更文件行加 `data-commit-file-path`，双击（`dblclick` + `detail>=2` 兜底）打开 modal：整行 LCS 对齐 + 复用 `inlineDiffSegments()` 生成左右并排高亮，沿用 TortoiseGitMerge 的中性 modified 底色与增删整词颜色；下方是工作区最新文本编辑器，保存走现有 `POST /file` 与 SHA-256 `expectedHash`，未保存时关闭只提示。
+  - 新增 `tests/commit-file-diff.test.js`，扩展 `tests/commit-detail.test.js`；同步 API / MAP / UI-MAP / FEATURES / TESTING 文档。
+- 验证：`node --test` 全套通过、`node tools/check-docs.js` 通过；CDP 真实点检（固定沙盒 profile + 隔离端口/数据）确认双击弹窗、两栏与底部编辑器、保存冲突检测路径；只清理探针脚本与隔离数据。
+- 生效：前端 F5；**后端新增接口需要重新运行 `.\start.cmd`**。
+
+## 2026-11-25 - 提交树点选锁定并在中栏展示提交详情
+
+- 用户反馈：希望点提交树节点后锁定高亮，并在中间像 TortoiseGit 那样显示提交信息和提交了哪些文件。
+- 根因：左键点击提交行原本没有任何行为；「显示此提交的改动」只在分支/标签徽标的右键菜单里，且是纯文本补丁弹窗，没有结构化文件表格；后端也没有逐文件状态与增删行数接口。
+- 改动：
+  - 后端新增 `GET /api/repositories/:id/commit-detail?hash=`，`getCommitDetail()` 并行跑 `git show --numstat -z` 与 `--name-status -z`，`parseCommitDetail()` 按路径合并出 `status` / `added` / `removed` / `extension`；二进制行数记为 `null`，哈希先校验再读 git。
+  - 前端右侧提交树和中栏历史行都带 `data-commit-hash`，左键点选写入 `selectedCommit`、锁定 `.selected`（含 `aria-selected`），自动切到中栏新增的「提交详情」页签；该页展示哈希/主题/作者/父提交/统计、完整提交说明和 `Path / Extension / Status / Lines added / Lines removed` 表格，「查看完整差异」仍复用原弹窗。同一提交只请求一次，切仓库清空选区，接口失败显示明确错误与重启指引。
+  - 新增 `tests/commit-detail.test.js` 与 `tests/commit-selection.test.js`；同步 API / MAP / UI-MAP / FEATURES / TESTING 文档。
+- 验证：`node --test` 全套通过，新增 9 项测试全绿；CDP 真实点检（固定沙盒 profile + 隔离端口/数据）确认点首行后锁定 1 行、页签切换、表格五列与首行数据正确、0 错误。只清理探针脚本与隔离数据，不删 Chrome profile。
+- 生效：前端 F5 即可；**后端新增接口需要重新运行 `.\start.cmd`**，旧后端会在详情页给出明确提示。
+
+## 2026-11-25 - 统一中间文件树与右侧面板字号并整体放大
+
+- 用户反馈：截图红框标出右侧提交历史的文字偏小，中间文件树的字体更大，要求统一并放大。
+- 根因：两块区域各用一套字号——中间 `.tree-file-name` / `.flat-file-path` 是 9px、文件夹名 10px、辅助 8px；右侧提交主题 10px、分支/引用徽标只有 7px、元信息 8px，视觉上差一档。
+- 改动（纯 `public/styles.css`，无 JS / 接口变化）：统一为「主体 11px、辅助 10px、标记 9px」。中间文件树与平铺路径 9 → 11px、文件夹名 10 → 11px、计数/备注 8 → 10px、状态徽标 9 → 10px，行高 28 → 30px；右侧提交主题/分支名/Stash 主题/远端名 10 → 11px，元信息、hash、搜索框、分支选择条、Stash 按钮、远端地址 8 → 10px，引用徽标 7 → 9px，页签按钮 10 → 11px。响应式媒体查询只改布局，不影响新字号。
+- 验证：按层级核对 CSS 规则，`node --test tests/project-files.test.js` 23/23、`node tools/check-docs.js` 通过。按新约定未新建 Chrome profile / 未产生批量删除；按 F5 即可查看。
+
+## 2026-11-25 - 工作区下拉支持行内重命名
+
+- 用户反馈：截图里的工作区下拉只能切换，没法直接改名；原「管理工作区 → 铅笔」入口太深。要求「怎么方便怎么来」。
+- 根因：后端 `renameWorkspace()` 与 `PATCH /api/workspaces/:id` 一直存在，弹窗重命名也能用，缺的是离工作区列表最近的入口。不是接口缺失，不需要动数据模型。
+- 改动（纯前端 `public/app.js` / `styles.css`，接口与数据结构不变）：
+  - 下拉每一项新增独立铅笔按钮 `data-workspace-inline-rename`（与切换按钮同级，避免 `<button>` 嵌套），点击后该行变成输入框：Enter、点确认按钮或失焦都保存，Esc 取消；同名 / 空名不发请求，重名由后端 409 转成明确 toast。
+  - 新增 `workspacePickerRowHtml()` / `startInlineWorkspaceRename()` / `cancelInlineWorkspaceRename()` / `commitInlineWorkspaceRename()` 与 `workspaceEditingId` / `workspaceRenameBusy` 状态；保存成功后立即更新切换器显示名和下拉行，失败保留原名。保存中重复触发被 busy 守卫挡掉。
+  - 保留「管理工作区」弹窗的原重命名表单，两条入口共用同一接口；下拉铅笔用独立属性，不会误触弹窗分支。
+- 验证：`tests/workspace-inline-rename.test.js` 7 项（真实源码抽取函数 + stub 行为断言 + 样式/事件约束），`node --test` 87/87、`node --check public/app.js`、`node tools/check-docs.js`。真实 Chrome CDP 点检覆盖铅笔显示、自动聚焦、Esc 取消、Enter/失焦保存、切换器同步、重名 409 提示；探针只临时改动「默认工作区」并当场还原，用户数据文件保持原样。
+- 生效：只改 `public/`，按 F5 即可；不需要重启后端。
+
+## 2026-11-19 - 仓库工具栏新增 VSCode 打开目录按钮
+
+- 用户反馈：希望在当前仓库界面一键用 VS Code 打开该目录，截图红框标出了「目录」按钮左侧的位置。
+- 改动：
+  - `public/index.html` 在「目录」按钮前新增 `data-repo-action="openVSCode"` 的 `VSCode` 按钮；`public/app.js` 补 `openVSCode` toast 文案，复用既有 `data-repo-action` → `performRepoAction()` 通道。
+  - `src/shell.js` 新增 `openVSCode()` / `findVSCodeLauncher()`：优先用 `%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe` 等常见安装位置，其次查 PATH 中的 `Code.exe`，最后才退回 `code.cmd`（`cmd.exe` 调用并把仓库路径作为字面量参数引用）；仓库路径始终作为独立 argv，不拼 shell 命令字符串；找不到时返回 501 明确提示。
+  - `src/git-actions.js` 白名单登记 `openVSCode` 动作，成功后返回「已用 VS Code 打开仓库目录。」。
+- 验证：新增 `tests/vscode-open.test.js` 用 stub `spawn` / `fs.stat` 断言使用 `Code.exe`、路径作为独立参数、detached 且无 `shell`；`tests/project-files.test.js` 补充按钮顺序 / 动作登记 / toast 文案约束。`node --check`、`node --test`、`check-docs` 与真实浏览器按钮渲染检查通过。
+- 生效：`public/` 改动按 F5；`src/` 改动需关窗重新运行 `.\start.cmd`。
+
 ## 2026-11-18 - .sln 列表改为只扫描当前选中仓库
 
 - 用户反馈：选中 `AgisoCodes` 后点 `.sln` 按钮，列表却列出 93 个来自 12 个仓库的解决方案（截图红箭头指向「全部仓库」）。用户要求只扫描当前选中仓库内的 `.sln`，不要扫全部仓库。

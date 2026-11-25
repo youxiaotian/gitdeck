@@ -1,7 +1,7 @@
 "use strict";
 
 // @module shell
-// 调用系统资源管理器、终端与 TortoiseGit。
+// 调用系统资源管理器、终端、TortoiseGit 与 VS Code。
 // 修改注意：仅 Windows 实现；其他平台返回 501。
 
 const fs = require("node:fs/promises");
@@ -128,6 +128,77 @@ async function openTortoiseGit(repositoryPath) {
   ).unref();
 }
 
+async function openVSCode(repositoryPath) {
+  if (process.platform !== "win32") {
+    throw httpError(501, "VS Code 仅支持 Windows。");
+  }
+
+  const launcher = await findVSCodeLauncher(repositoryPath);
+  if (!launcher) {
+    throw httpError(
+      501,
+      "未找到 VS Code，请先安装或把 Code.exe 所在目录加入 PATH。"
+    );
+  }
+
+  spawn(launcher.command, launcher.args, {
+    detached: true,
+    stdio: "ignore",
+    windowsHide: false
+  }).unref();
+}
+
+// 优先用 Code.exe 直接传目录，避免经过 .cmd 包装脚本；
+// PATH 里只有 code.cmd 时才退回 cmd.exe，并把仓库路径作为字面量引用。
+async function findVSCodeLauncher(repositoryPath) {
+  const localAppData = process.env.LOCALAPPDATA || process.env.LocalAppData;
+  const candidates = [
+    localAppData &&
+      path.join(localAppData, "Programs", "Microsoft VS Code", "Code.exe"),
+    process.env.ProgramFiles &&
+      path.join(process.env.ProgramFiles, "Microsoft VS Code", "Code.exe"),
+    process.env["ProgramFiles(x86)"] &&
+      path.join(
+        process.env["ProgramFiles(x86)"],
+        "Microsoft VS Code",
+        "Code.exe"
+      ),
+    process.env.ProgramW6432 &&
+      path.join(process.env.ProgramW6432, "Microsoft VS Code", "Code.exe")
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    if ((await fs.stat(candidate).catch(() => null))?.isFile()) {
+      return { command: candidate, args: [repositoryPath] };
+    }
+  }
+
+  const locatedExe = await runProcess("where.exe", ["Code.exe"]).catch(
+    () => null
+  );
+  if (locatedExe?.code === 0) {
+    const command = locatedExe.stdout.split(/\r?\n/).find(Boolean);
+    if (command && (await fs.stat(command).catch(() => null))?.isFile()) {
+      return { command, args: [repositoryPath] };
+    }
+  }
+
+  const locatedCli = await runProcess("where.exe", ["code.cmd"]).catch(
+    () => null
+  );
+  if (locatedCli?.code === 0) {
+    const script = locatedCli.stdout.split(/\r?\n/).find(Boolean);
+    if (script && (await fs.stat(script).catch(() => null))?.isFile()) {
+      return {
+        command: "cmd.exe",
+        args: ["/d", "/s", "/c", `"${script}" "${repositoryPath}"`]
+      };
+    }
+  }
+
+  return null;
+}
+
 async function openVisualStudio(solutionPath) {
   if (process.platform !== "win32") {
     throw httpError(501, "Visual Studio 仅支持 Windows。");
@@ -227,4 +298,10 @@ async function findDevenv() {
   return "";
 }
 
-module.exports = { openExplorer, openTerminal, openTortoiseGit, openVisualStudio };
+module.exports = {
+  openExplorer,
+  openTerminal,
+  openTortoiseGit,
+  openVSCode,
+  openVisualStudio
+};

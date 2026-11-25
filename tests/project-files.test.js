@@ -47,6 +47,33 @@ test("仓库工具栏保留 TortoiseGit 外部打开入口", async () => {
   assert.match(shell, /\/command:log/);
 });
 
+test("仓库工具栏提供 VSCode 打开当前目录入口", async () => {
+  const [html, app, actions, shell] = await Promise.all([
+    fs.readFile(path.join(ROOT, "public", "index.html"), "utf8"),
+    fs.readFile(path.join(ROOT, "public", "app.js"), "utf8"),
+    fs.readFile(path.join(ROOT, "src", "git-actions.js"), "utf8"),
+    fs.readFile(path.join(ROOT, "src", "shell.js"), "utf8")
+  ]);
+  const vscodeIndex = html.indexOf('data-repo-action="openVSCode"');
+  const explorerIndex = html.indexOf('data-repo-action="openExplorer"');
+  assert.ok(vscodeIndex > 0, "工具栏应有 VSCode 按钮");
+  assert.ok(
+    explorerIndex > vscodeIndex,
+    "VSCode 按钮应位于「目录」按钮之前"
+  );
+  assert.match(app, /openVSCode:\s*"已用 VS Code 打开"/);
+  assert.match(actions, /case "openVSCode":/);
+  assert.match(actions, /openVSCode\(repository\.path\)/);
+  assert.match(shell, /function openVSCode\(/);
+  assert.match(shell, /Microsoft VS Code/);
+  assert.match(shell, /Code\.exe/);
+  assert.match(
+    shell,
+    /module\.exports = \{[\s\S]*openVSCode/,
+    "shell 应导出 openVSCode"
+  );
+});
+
 test("拖拽排序乐观更新写入当前工作区 orders（无需刷新即生效）", async () => {
   const app = await fs.readFile(
     path.join(ROOT, "public", "app.js"),
@@ -435,7 +462,7 @@ test("文件列表的 .sln 模式只扫描当前仓库的解决方案并支持�
   );
   assert.match(
     routes,
-    /\(status\|detail\|diff\|file\|history\|commit\|action\|solutions\)/,
+    /\(status\|detail\|diff\|file\|history\|commit\|commit-detail\|commit-file\|action\|solutions\)/,
     "仓库路由正则应包含 commit 与 solutions 子路径"
   );
   assert.match(

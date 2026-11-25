@@ -357,6 +357,10 @@
               </div>
 
               <div class="commandbar-actions">
+                <button class="button button-quiet" type="button" data-repo-action="openVSCode" data-tooltip="在 VS Code 中打开仓库目录">
+                  <svg class="icon"><use href="#i-external-link"></use></svg>
+                  <span>VSCode</span>
+                </button>
                 <button class="button button-quiet" type="button" data-repo-action="openExplorer" data-tooltip="打开仓库目录">
                   <svg class="icon"><use href="#i-folder-open"></use></svg>
                   <span>目录</span>
@@ -406,6 +410,10 @@
               <button type="button" data-repo-tab="history" class="view-tab">
                 <svg class="icon"><use href="#i-history"></use></svg>
                 <span>提交历史</span>
+              </button>
+              <button type="button" data-repo-tab="commit" class="view-tab">
+                <svg class="icon"><use href="#i-commit"></use></svg>
+                <span>提交详情</span>
               </button>
             </nav>
 
@@ -581,6 +589,17 @@
                   <span class="history-count" id="historyCount"></span>
                 </div>
                 <div class="commit-timeline" id="commitTimeline"></div>
+              </section>
+
+              <section class="commit-detail-view" id="commitDetailView" hidden>
+                <div class="history-toolbar">
+                  <div>
+                    <span class="eyebrow">选中提交</span>
+                    <h3 id="commitDetailHash">未选择提交</h3>
+                  </div>
+                  <span class="history-count" id="commitDetailMeta"></span>
+                </div>
+                <div class="commit-detail-body" id="commitDetailBody"></div>
               </section>
             </div>
           </section>

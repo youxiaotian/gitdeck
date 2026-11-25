@@ -24,7 +24,13 @@ const {
   getRemotes,
   resolveRemoteTarget
 } = require("./git-summary");
-const { openExplorer, openTerminal, openTortoiseGit, openVisualStudio } = require("./shell");
+const {
+  openExplorer,
+  openTerminal,
+  openTortoiseGit,
+  openVSCode,
+  openVisualStudio
+} = require("./shell");
 
 async function runRepositoryAction(repository, body) {
   const action = body.action;
@@ -175,6 +181,10 @@ async function runRepositoryAction(repository, body) {
       case "openTortoiseGit":
         await openTortoiseGit(repository.path);
         output = "已打开 TortoiseGit。";
+        break;
+      case "openVSCode":
+        await openVSCode(repository.path);
+        output = "已用 VS Code 打开仓库目录。";
         break;
       case "openVisualStudio":
         {
@@ -765,6 +775,150 @@ async function getCommitChanges(repository, hashInput, compareInput) {
   return { hash, compare, text };
 }
 
+// 单个提交的结构化详情：TortoiseGit 风格的文件表格需要逐文件状态与增删行数，
+// 不能复用 getCommitChanges 的整块 diff 文本。两次 git 只读命令并行，按路径合并。
+function parseCommitDetail(statsOutput, namesOutput, fallbackHash) {
+  const separator = statsOutput.indexOf("\0");
+  const metaPart = separator < 0 ? statsOutput : statsOutput.slice(0, separator);
+  // git show 在头部记录分隔后还会输出一个换行，数字记录靠 Number 容错，
+  // 二进制的 "-" 必须先把换行去掉才能识别。
+  const filesPart = (separator < 0 ? "" : statsOutput.slice(separator + 1))
+    .replace(/^[\r\n]+/, "");
+  const meta = metaPart
+    .replace(/^\x1e/, "")
+    .replace(/\x1e$/, "")
+    .split("\x1f");
+  const hash = meta[0] || fallbackHash;
+  const message = (meta[4] || "").trimEnd();
+  const subject = message.split("\n")[0] || "";
+  const body = message.slice(subject.length).replace(/^\n+/, "").trim();
+
+  const stats = new Map();
+  for (const record of filesPart.split("\0")) {
+    if (!record) {
+      continue;
+    }
+    const fields = record.split("\t");
+    if (fields.length < 3) {
+      continue;
+    }
+    const [addedRaw, removedRaw, ...pathParts] = fields;
+    stats.set(pathParts.join("\t"), {
+      added: addedRaw === "-" ? null : Number(addedRaw),
+      removed: removedRaw === "-" ? null : Number(removedRaw)
+    });
+  }
+
+  const tokens = namesOutput.split("\0");
+  const files = [];
+  for (let index = 0; index + 1 < tokens.length; index += 2) {
+    const status = tokens[index];
+    const filePath = tokens[index + 1];
+    if (!status || !filePath) {
+      continue;
+    }
+    const change = stats.get(filePath) || { added: null, removed: null };
+    files.push({
+      path: filePath,
+      extension: path.posix.extname(filePath).replace(/^\./, ""),
+      status: status.slice(0, 1),
+      added: change.added,
+      removed: change.removed
+    });
+  }
+
+  return {
+    hash,
+    shortHash: hash.slice(0, 7),
+    parents: (meta[1] || "").split(" ").filter(Boolean),
+    author: meta[2] || "",
+    date: meta[3] || "",
+    subject,
+    body,
+    message,
+    files
+  };
+}
+
+async function getCommitDetail(repository, hashInput) {
+  await assertRepositoryAvailable(repository);
+  const hash = await validateCommitHash(repository.path, hashInput);
+  const common = ["--no-ext-diff", "--no-color", "--no-renames"];
+  const format = "%x1e%H%x1f%P%x1f%an%x1f%aI%x1f%B%x1e";
+  const [stats, names] = await Promise.all([
+    runGit(repository.path, [
+      "show",
+      ...common,
+      `--format=${format}`,
+      "--numstat",
+      "-z",
+      hash
+    ]),
+    runGit(repository.path, [
+      "show",
+      ...common,
+      "--format=",
+      "--name-status",
+      "-z",
+      hash
+    ])
+  ]);
+  return parseCommitDetail(stats.stdout, names.stdout, hash);
+}
+
+// 提交前后两个版本的完整文本：供提交详情页双击文件后的左右对照视图使用。
+// 与 getCommitChanges 的 unified patch 不同，这里要拿到整份文件才能并排显示。
+async function commitFileVersion(repositoryPath, revision, safePath) {
+  if (!revision) {
+    return { text: "", exists: false, lineEnding: "\n" };
+  }
+  let result;
+  try {
+    result = await runGit(repositoryPath, ["show", `${revision}:${safePath}`]);
+  } catch (error) {
+    const message = String(error?.message || "");
+    if (/does not exist|exists on disk, but not in/.test(message)) {
+      return { text: "", exists: false, lineEnding: "\n" };
+    }
+    throw error;
+  }
+  const raw = result.stdout;
+  const buffer = Buffer.from(raw, "utf8");
+  if (buffer.length > MAX_DIFF_BYTES) {
+    throw httpError(413, "文件超过 512 KB，暂不支持并排对照。");
+  }
+  if (isProbablyBinary(buffer)) {
+    throw httpError(415, "二进制文件不支持并排文本对照。");
+  }
+  const crlfCount = (raw.match(/\r\n/g) || []).length;
+  const lfCount = (raw.match(/(?<!\r)\n/g) || []).length;
+  return {
+    text: raw.replaceAll("\r\n", "\n"),
+    exists: true,
+    lineEnding: crlfCount > lfCount ? "\r\n" : "\n"
+  };
+}
+
+async function getCommitFileContent(repository, hashInput, pathInput) {
+  await assertRepositoryAvailable(repository);
+  const hash = await validateCommitHash(repository.path, hashInput);
+  const safePath = validateRepositoryPath(repository.path, pathInput);
+  const parentResult = await runGit(repository.path, [
+    "show",
+    "-s",
+    "--format=%P",
+    hash
+  ]);
+  const parent = parentResult.stdout.trim().split(/\s+/)[0] || "";
+  // 新增文件在父提交不存在、删除文件在提交里不存在，都按 exists=false 返回，
+  // 让前端照常显示单侧对照，而不是报错。
+  const [before, after] = await Promise.all([
+    commitFileVersion(repository.path, parent, safePath),
+    commitFileVersion(repository.path, hash, safePath)
+  ]);
+  return { hash, shortHash: hash.slice(0, 7), path: safePath, before, after };
+}
+
 async function stashPop(repositoryPath, stashRef) {
   const ref = String(stashRef || "stash@{0}");
   if (!/^stash@\{\d+\}$/.test(ref)) {
@@ -962,6 +1116,8 @@ module.exports = {
   runRepositoryAction,
   getDiff,
   getCommitChanges,
+  getCommitDetail,
+  getCommitFileContent,
   getFileContent,
   saveFileContent
 };

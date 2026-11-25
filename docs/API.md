@@ -91,11 +91,13 @@
 
 ### `PATCH /api/workspaces/:id`
 
-重命名工作区。
+重命名工作区。工作区下拉的行内改名和「管理工作区」弹窗的表单都走这个接口；名称为空或与现有工作区重名时返回 400 / 409，数据不变。
 
 ```json
 { "name": "后端服务" }
 ```
+
+返回：`200 { "workspace": { ... } }`。
 
 ### `DELETE /api/workspaces/:id`
 
@@ -262,6 +264,53 @@
 
 返回 `{ "hash", "compare", "text" }`，`text` 上限 512 KB，超出会截断。
 
+### `GET /api/repositories/:id/commit-detail?hash=<哈希>`
+
+提交树点选后中栏「提交详情」用的结构化只读接口。`hash` 规则与 `commit` 相同；内部并行执行 `git show --numstat -z` 与 `git show --name-status -z`，按路径合并，不返回补丁正文（需要正文仍走 `commit`）。
+
+```json
+{
+  "hash": "50992969c2f1d6a3b0e7c8d9f0a1b2c3d4e5f6a7b",
+  "shortHash": "5099296",
+  "parents": ["84d0f1e9a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d"],
+  "author": "youxiaojun",
+  "date": "2026-11-02T17:23:10+08:00",
+  "subject": "提交主题",
+  "body": "提交说明正文（可为空）",
+  "message": "提交主题\n\n提交说明正文",
+  "files": [
+    {
+      "path": "src/app.js",
+      "extension": "js",
+      "status": "M",
+      "added": 12,
+      "removed": 3
+    }
+  ]
+}
+```
+
+- `status` 是 Git 单字符状态（`A` / `M` / `D` / `R` / `C` / `T` / `U` / `X`）；重命名检测关闭，重命名表现为 `D` + `A`。
+- 二进制文件没有行数统计，`added` / `removed` 为 `null`。
+- 后端升级前调用本接口会 404，前端在详情页显示明确重启指引，不会伪装成空详情。
+
+### `GET /api/repositories/:id/commit-file?hash=<哈希>&path=<仓库内路径>`
+
+提交详情页双击变更文件后的左右对照数据源，只读。分别用 `git show <hash>:<path>` 与 `git show <hash>^:<path>` 取该提交和父提交的**整份文件文本**，供前端做并排对齐；路径经 `validateRepositoryPath()` 校验，二进制/超 512 KB 文件返回 415/413。
+
+```json
+{
+  "hash": "50992969c2f1d6a3b0e7c8d9f0a1b2c3d4e5f6a7b",
+  "shortHash": "5099296",
+  "path": "docs/API.md",
+  "before": { "text": "旧版本全文（LF）", "exists": true, "lineEnding": "\n" },
+  "after": { "text": "新版本全文（LF）", "exists": true, "lineEnding": "\r\n" }
+}
+```
+
+- 新增文件 `before.exists=false`，删除文件 `after.exists=false`，根提交没有父版本；前端照常显示单侧对照。
+- 弹窗底部编辑的是**工作区最新内容**，另走 `GET/POST /file`，与本接口的提交版本无关；保存时仍带磁盘文件的 SHA-256 `expectedHash`。
+
 ### `GET /api/repositories/:id/solutions`
 
 列出仓库**根目录第一层**的 Visual Studio 解决方案文件（`*.sln`），**与 Git 状态无关**——只读取一次目录，包括未发生改动、已提交的文件。**不递归子目录**（也不进入 `.git`），避免遍历大仓库目录树拖慢刷新；返回文件名。
@@ -350,6 +399,7 @@
 | `openExplorer` | `{}` | 打开仓库目录 |
 | `openTerminal` | `{}` | 在仓库目录打开终端 |
 | `openTortoiseGit` | `{}` | 用当前仓库打开 TortoiseGit 日志界面 |
+| `openVSCode` | `{}` | 用 VS Code 打开当前仓库目录；优先定位 `Code.exe`，未安装时返回 501 |
 | `openVisualStudio` | `{ "path" }` | 用 Visual Studio 打开指定 `.sln` 解决方案（`path` 必须相对仓库且经过 `validateRepositoryPath` 校验） |
 | `checkoutRef` | `{ "ref" }` | 提交历史分支标签右键菜单：切换分支标签。本地分支 `git switch`；远端分支建同名跟踪分支；标签进入分离 HEAD；`origin/HEAD` 先解析符号引用 |
 | `checkoutCommit` | `{ "hash" }` | `git switch --detach <hash>` |

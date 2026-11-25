@@ -38,6 +38,8 @@ const {
   runRepositoryAction,
   getDiff,
   getCommitChanges,
+  getCommitDetail,
+  getCommitFileContent,
   getFileContent,
   saveFileContent
 } = require("./git-actions");
@@ -205,7 +207,7 @@ async function handleApi(request, response, url) {
   }
 
   const repositoryMatch = url.pathname.match(
-    /^\/api\/repositories\/([a-f0-9]{12})(?:\/(status|detail|diff|file|history|commit|action|solutions))?$/
+    /^\/api\/repositories\/([a-f0-9]{12})(?:\/(status|detail|diff|file|history|commit|commit-detail|commit-file|action|solutions))?$/
   );
   if (!repositoryMatch) {
     throw httpError(404, "接口不存在。");
@@ -249,6 +251,25 @@ async function handleApi(request, response, url) {
       url.searchParams.get("compare")
     );
     sendJson(response, 200, changes);
+    return;
+  }
+
+  if (request.method === "GET" && route === "commit-detail") {
+    const detail = await getCommitDetail(
+      repository,
+      url.searchParams.get("hash")
+    );
+    sendJson(response, 200, detail);
+    return;
+  }
+
+  if (request.method === "GET" && route === "commit-file") {
+    const file = await getCommitFileContent(
+      repository,
+      url.searchParams.get("hash"),
+      url.searchParams.get("path") || ""
+    );
+    sendJson(response, 200, file);
     return;
   }
 

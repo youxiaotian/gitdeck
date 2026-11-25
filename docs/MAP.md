@@ -24,6 +24,7 @@
 | 仓库可用性断言 | `src/git-summary.js` | `assertRepositoryAvailable()` |
 | 动作白名单分发 | `src/git-actions.js` | `runRepositoryAction()` |
 | 抓取 / 拉取（仅用户主动触发） | `src/git-actions.js` | `runRepositoryAction()` 的 `fetch` / `pull` 分支 |
+| 在 VS Code 中打开当前仓库目录 | `src/git-actions.js`、`src/shell.js` | `runRepositoryAction()` 的 `openVSCode` 分支、`openVSCode()`、`findVSCodeLauncher()` |
 | 暂存/取消暂存 | `src/git-actions.js` | `stagePaths()`、`unstageAll()`、`unstagePath()` |
 | 提交（全部已暂存） | `src/git-actions.js` | `commit()` |
 | 选中文件提交 | `src/git-actions.js` | `commitSelected()`、`normalizePaths()` |
@@ -32,6 +33,8 @@
 | 历史徽标右键：引用级动作 | `src/git-actions.js` | `checkoutRef()`、`checkoutCommit()`、`createBranchAt()`、`createTagAt()`、`pushRef()`、`deleteRef()`、`validateRefArgument()`、`validateRevision()`、`validateCommitHash()`、`refExists()`、`splitRemoteRef()` |
 | 分支删除（本地+远程） | `src/git-actions.js` | `deleteBranches()` |
 | 提交差异（只读） | `src/git-actions.js` | `getCommitChanges()`（`patch` / `worktree` / `previous`，根提交回退） |
+| 提交详情（逐文件状态与增删行数） | `src/git-actions.js` | `getCommitDetail()`、`parseCommitDetail()`；`GET /api/repositories/:id/commit-detail` |
+| 提交前后文件全文（并排对照） | `src/git-actions.js` | `getCommitFileContent()`、`commitFileVersion()`；`GET /api/repositories/:id/commit-file` |
 | Stash | `src/git-actions.js` | `stashPop()`（`stashSave` 在 switch 内联） |
 | Diff | `src/git-actions.js` | `getDiff()` |
 | 文件读/保存 | `src/git-actions.js` | `getFileContent()`、`saveFileContent()` |
@@ -45,7 +48,7 @@
 | 子进程封装 / 锁冲突重试 | `src/process.js` | `runProcess()`、`runGit()`（失败后 `recoverIndexLock()` + 只重试一次）、`gitAction()`、`toGitPath()`、`consumeRecoveryNotes()` |
 | 陈旧索引锁处理 | `src/index-lock.js` | `isIndexLockError()`、`resolveGitDir()`、`probeIndexLock()`（Windows `FileShare.None` 独占探测 + 占用进程清单）、`recoverIndexLock()`、`formatIndexLockHeldError()` |
 | 单仓库动作锁 | `src/locks.js` | `acquireRepositoryLock()` |
-| 资源管理器/终端/TortoiseGit | `src/shell.js` | `openExplorer()`、`openTerminal()`、`openTortoiseGit()` |
+| 资源管理器/终端/TortoiseGit/VS Code | `src/shell.js` | `openExplorer()`、`openTerminal()`、`openTortoiseGit()`、`openVSCode()`、`findVSCodeLauncher()` |
 | 桌面壳：app 窗口与单实例 | `src/desktop.js` | `launchAppWindow()`、`probeInstance()`、`createHeartbeatWatchdog()`、`startHeartbeatWatchdog()`、`stopHeartbeatWatchdog()`、`touchHeartbeat()`、`loadWindowSize()`、`saveWindowSize()`、`findBrowser()` |
 | 运行日志与进程崩溃兜底 | `src/logger.js`、`server.js` | `installFileLogging()`、`logError()`、`process.on("uncaughtException")`、`process.on("unhandledRejection")` |
 | API 错误日志 / Log 按钮 | `src/action-log.js`、`src/routes.js` | `recordApiError()`（server.js 统一 catch 调用）、`readLogs()`、`readJsonLines()`、`readServerLines()`、`GET /api/logs`；`action` 分支附加 `gitdeckRepository` / `gitdeckAction` |
@@ -61,7 +64,8 @@
 | 总渲染协调 | `render()` |
 | 全局摘要 | `renderGlobalSummary()` |
 | 仓库列表与拖拽排序 | `renderRepoList()`、`handleRepoDragStart/Over/Drop()`、`moveRepositoryOrder()` |
-| 工作区下拉 | `renderWorkspacePicker()`、`openWorkspaceDropdown()`、`closeWorkspaceDropdown()` |
+| 工作区下拉 | `renderWorkspacePicker()`、`workspacePickerRowHtml()`、`openWorkspaceDropdown()`、`closeWorkspaceDropdown()` |
+| 工作区行内重命名 | `startInlineWorkspaceRename()`、`cancelInlineWorkspaceRename()`、`commitInlineWorkspaceRename()`、`refreshWorkspacePicker()`；状态 `workspaceEditingId` / `workspaceRenameBusy` |
 | 主面板/仓库视图 | `renderMain()`、`renderRepositoryView()` |
 | 变更文件树/平铺 | `renderChanges()`、`renderFileTree()`、`renderTreeNode()`、`renderFlatFileList()`、`updateFileViewToggle()`、`getVisibleEntries()` |
 | 文件列表 Shift 范围框选与批量勾选 | `computeFileRange()`、`resolveFileCheckTargets()`、`getVisibleFilePaths()`、`handleFileRangeClick()`、`applyFileRangeHighlight()`、`resetFileRange()`、`syncFileCheckButtons()`、`updateRangeHint()`；状态 `fileRangeAnchor` / `fileRangeSelection` |
@@ -71,6 +75,8 @@
 | 选中提交 | `updateComposerState()`、`submitCommit()` |
 | 批量暂存/还原 | `requestBatchStage()`、`requestBatchDiscard()`、`performBatchDiscard()` |
 | 右侧提交历史 | `ensureContextHistory()`、`renderContextHistory()`、`renderHistoryGraph()`、`renderHistoryDecorations()` |
+| 提交树点选锁定与中栏提交详情 | `isSelectedCommit()`、`commitContextFromRow()`、`selectCommitFromRow()`、`renderCommitDetail()`、`ensureCommitDetail()`、`commitDetailKey()`；状态 `selectedCommit` / `commitDetail` / `commitDetailKey` / `commitDetailRequest` |
+| 提交文件并排对照与编辑 | `buildSideBySideRows()`、`splitSideDiffLines()`、`renderSideDiffColumn()`、`renderCommitFileModal()`、`openCommitFileDiff()`、`saveCommitFileFromModal()`、`revertCommitFileFromModal()`、`updateCommitFileFooter()`、`handleCommitFileEditorInput()`；状态 `commitFileModal` / `commitFileRequest` |
 | 分支列表与批量删除 | `renderBranchList()`、`matchesBranchSearch()`、`toggleBranchSelection()`、`openDeleteBranchesModal()`、`deleteSelectedBranches()` |
 | Stash | `renderStashList()`、`openStashModal()`、`requestStashAction()` |
 | 远端 | `renderRemoteList()` |
@@ -94,6 +100,10 @@
 | 用户数据 | `data/repositories.json`（版本 4，多工作区归属）、`data/favorite-directories.json`（目录选择器常用目录，版本 1） |
 | 常用目录测试 | `tests/favorite-directories.test.js` |
 | 常用目录移除确认层测试 | `tests/directory-confirm.test.js` |
+| 工作区行内重命名测试 | `tests/workspace-inline-rename.test.js` |
+| 提交详情接口测试 | `tests/commit-detail.test.js` |
+| 提交树点选与详情测试 | `tests/commit-selection.test.js` |
+| 提交文件并排对照测试 | `tests/commit-file-diff.test.js` |
 | 端到端 API 测试 | `tests/api.test.js` |
 | 解析工具测试 | `tests/git-utils.test.js` |
 | 项目文件约束测试 | `tests/project-files.test.js` |
