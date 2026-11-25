@@ -47,7 +47,7 @@ test("本地 API 能端到端管理真实 Git 仓库", async (context) => {
   await fs.mkdir(SCRATCH_ROOT, { recursive: true });
   await fs.mkdir(repositoryPath, { recursive: true });
   await fs.mkdir(orderRepositoryPath, { recursive: true });
-  runGit(repositoryPath, ["init", "-b", "main"]);
+  runGit(repositoryPath, ["init", "--template=", "-b", "main"]);
   runGit(repositoryPath, ["config", "user.name", "GitDeck Test"]);
   runGit(repositoryPath, ["config", "user.email", "gitdeck@example.test"]);
   await fs.writeFile(
@@ -84,10 +84,10 @@ test("本地 API 能端到端管理真实 Git 仓库", async (context) => {
     "batch-b.txt"
   ]);
   runGit(repositoryPath, ["commit", "-m", "Initial commit"]);
-  runGitBare(["init", "--bare", remotePath]);
+  runGitBare(["init", "--bare", "--template=", remotePath]);
   runGit(repositoryPath, ["remote", "add", "origin", remotePath]);
   runGit(repositoryPath, ["push", "-u", "origin", "main"]);
-  runGit(orderRepositoryPath, ["init", "-b", "main"]);
+  runGit(orderRepositoryPath, ["init", "--template=", "-b", "main"]);
   runGit(orderRepositoryPath, ["config", "user.name", "Order Test"]);
   runGit(orderRepositoryPath, ["config", "user.email", "order@example.test"]);
   await fs.writeFile(

@@ -8,6 +8,7 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { httpError } = require("./http");
 const { recoverIndexLock } = require("./index-lock");
+const { recoverRefCaseCollision } = require("./ref-collision");
 
 // 关窗口 / 重启时若正好有 fetch 在跑，直接退出会留下写了一半的 FETCH_HEAD
 // 或 lock 文件，用户在 TortoiseGit / VSCode 里就会撞上「仓库被占用」。
@@ -124,9 +125,12 @@ async function runGit(repositoryPath, args, options = {}) {
       result.stderr.trim() ||
       result.stdout.trim() ||
       `Git 命令失败，退出码 ${result.code}`;
-    // 默认逻辑：陈旧 index.lock 自动清理并重试一次；活锁会在下面抛 423
-    // 并带上占用进程，绝不删除。与锁无关的错误原样返回。
-    const recovery = await recoverIndexLock(repositoryPath, message);
+    // 默认逻辑：先识别 fetch --prune 的大小写冲突引用（Windows 专有），
+    // 再处理陈旧的 index.lock / ref lock；活锁会在下面抛 423 并带上占用
+    // 进程，绝不删除。与锁无关的错误原样返回。
+    const recovery =
+      (await recoverRefCaseCollision(repositoryPath, message)) ||
+      (await recoverIndexLock(repositoryPath, message));
     if (!recovery) {
       throw httpError(422, message);
     }

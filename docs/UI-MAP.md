@@ -4,7 +4,7 @@
 
 `public/index.html` 包含：
 
-- `header.topbar`（`#refreshAllButton` 为「抓取全部」，点击后对所有仓库 `fetch --all --prune` 并显示进度；紧随其后的 `#logButton` 打开错误日志弹窗）
+- `header.topbar`（`#cleanMergedButton` 为「清理已合并」，先只读扫描所有仓库并弹窗列出候选，确认后删除已合并到 master 的本地分支；`#refreshAllButton` 为「抓取全部」，点击后对所有仓库 `fetch --all --prune` 并显示进度；紧随其后的 `#logButton` 打开错误日志弹窗）
 - `aside.repo-sidebar`
 - `main#mainPanel`
 - `aside#contextPanel`
@@ -27,6 +27,7 @@
 | 区域 | 关键 ID / 选择器 |
 | --- | --- |
 | 工作区切换 | `#workspaceSwitcher`、`#workspaceDropdown`、`#workspaceDropdownList`、行 `.workspace-dropdown-row`、行内重命名按钮 `[data-workspace-inline-rename]`、输入框 `[data-workspace-name-input]`、确认按钮 `[data-workspace-rename-confirm]` |
+| 顶栏清理已合并分支 | `#cleanMergedButton`、`.cleanup-preview`、`.cleanup-preview-repo`、危险确认框 `[data-modal-action="confirm"]` |
 | 添加仓库 | `[data-action="add-repository"]` |
 | 仓库搜索 | `#repoSearch` |
 | 仓库列表 | `#repoList`、行 `[data-open-repo]` |
@@ -243,6 +244,14 @@ render()
 - `showContextMenu()` 用实测 `offsetWidth` / `offsetHeight` 钳制位置；宽菜单 `max-height` 限制后可内部滚动。
 - 页面滚动、窗口缩放、Escape、点击菜单外都会经 `hideContextMenu()` 关闭；菜单自身的滚动事件因 `elements.contextMenu.contains(event.target)` 守卫不会误关。
 - 改写仓库/远端的动作统一经 `showConfirm()`。
+
+## 顶栏「清理已合并」
+
+- 点击 `#cleanMergedButton` 先对所有仓库发 `previewMergedCleanup`（只读），每批 4 个并显示「扫描中 N/M」；不发后台轮询。
+- 汇总后在危险确认框列出当前 Git 身份（按仓库去重，显示适用的仓库范围）、身份判断说明，以及每个仓库的候选分支、创建者与「是否同时清理远端」；身份块放在候选列表滚动容器之外并 `position: sticky` 固定，滚动仓库列表时不会被带走，方便逐条核对创建者与身份；创建者时间由后端 `creatorLabel` 转为北京时间（`YYYY-MM-DD HH:mm:ss 北京时间`），不展示 Unix 时间戳；`mergedBy === "equivalent"` 的候选额外带 `.cleanup-preview-badge` 徽标「squash/cherry-pick 等价合并 · 用 -D 删除」，`upstreamIsBase` 的候选显示「upstream 指向 master，仅删本地」；无候选时 toast 说明原因（没有 master / 扫描失败）。
+- 身份判断说明与后端一致：优先不区分大小写比较 `%(creator)` 邮箱与 `user.email`，仓库未配 `user.email` 时才比较创建者姓名与 `user.name`；不匹配或识别不出创建者只删本地。
+- 只有点确认才调 `executeBulkAction("cleanMergedBranches", ids)`，仍按 4 个一批限流；toast 汇总删除的本地/远端数量与 warnings。
+- 服务端执行时重新扫描，前端预览结果只用于展示，绝不作为删除依据。
 
 ## 分支整行选择
 

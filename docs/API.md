@@ -394,6 +394,8 @@
 | `deleteBranch` | `{ "name", "deleteRemote", "forceDelete" }` | 删除本地分支，可选强制 `-D` 和删远程 |
 | `deleteBranches` | `{ "branches": [{ "name", "deleteRemote", "forceDelete" }] }` | 批量删除本地分支并分组删除远程 |
 | `mergeBranch` | `{ "name" }` | 合并到当前分支 |
+| `previewMergedCleanup` | `{}` | 只读扫描：列出已合并到 master 的本地分支、创建者、是否可同时清理远端；不修改仓库 |
+| `cleanMergedBranches` | `{}` | 重新扫描并删除已合并到 master 的本地分支：祖先合并走 `git branch -d`，squash / cherry-pick 等价合并才用 `-D`；仅在创建者身份匹配且远端跟踪分支也已合并时删远端 |
 | `stashSave` | `{ "message" }` | 保存包含未跟踪文件的 Stash |
 | `stashPop` | `{ "ref": "stash@{0}" }` | 恢复 Stash |
 | `openExplorer` | `{}` | 打开仓库目录 |
@@ -421,9 +423,42 @@
   "stashes": [],
   "remotes": [],
   "output": "可读的操作结果",
-  "warnings": []
+  "warnings": [],
+  "cleanup": {
+    "base": "master",
+    "masterExists": true,
+    "identity": { "name": "", "email": "" },
+    "candidates": [
+      {
+        "name": "feature/x",
+        "mergedBy": "ancestor",
+        "forceDelete": false,
+        "creator": "Owner <owner@test.dev> 1700000000 +0800",
+        "creatorLabel": "Owner <owner@test.dev> · 2023-11-15 06:13:20 北京时间",
+        "creatorEmail": "owner@test.dev",
+        "identityMatch": true,
+        "upstream": "origin/feature/x",
+        "upstreamIsBase": false,
+        "remoteTarget": { "remote": "origin", "branch": "feature/x" },
+        "remoteMerged": true,
+        "deleteRemote": true
+      }
+    ],
+    "skipped": []
+  }
 }
 ```
+
+`cleanup` 只在 `previewMergedCleanup` / `cleanMergedBranches` 两个动作里出现；执行结果额外带 `deletedLocal`、`deletedRemote`。`candidates[].mergedBy` 为 `ancestor`（master 祖先）或 `equivalent`（补丁等价，squash / cherry-pick），`forceDelete` 只对后者为 `true`。`candidates[].creator` 保留 Git 原始 `%(creator)` 值，`creatorLabel` 是界面展示用的北京时间，无法解析时间戳时与 `creator` 相同。
+
+## 已合并分支清理安全规则
+
+- 只认本地 `master`；仓库没有本地 master 时整仓跳过（`preview` 返回 `masterExists: false`，`clean` 返回 422 且不删任何分支），不会用 `main` 顶替。
+- 候选有两类：`mergedBy: "ancestor"` 来自 `git for-each-ref --merged=master refs/heads`；`mergedBy: "equivalent"` 表示分支不是 master 的祖先，但 `git cherry master <branch>` 逐条返回等价（该分支每个独有提交的 patch-id 都已在 master 中，即 squash / cherry-pick / rebase 合并）。真正未合并的分支不会进入候选。排除 master 本身与当前检出分支；执行时重新扫描，不信任前端回传的分支名。
+- 删除分两组：`ancestor` 走 `git branch -d`（Git 会再校验一次合并状态）；`equivalent` 才允许 `git branch -D`，名单只取本次扫描里 `forceDelete: true` 的候选，不对全部候选统一使用 `-D`。
+- 远端删除需同时满足：分支创建者与当前仓库 Git 身份一致、分支有 upstream 命中远端跟踪引用、且远端跟踪分支是远端 master 的祖先。身份判定优先取 `%(creator)` reflog 里的邮箱（缺失时回退 tip 作者邮箱），与仓库 `user.email` 不区分大小写比较；只有仓库没配 `user.email` 时才改为比较创建者姓名与 `user.name`（同样不区分大小写）。识别不出创建者时只删本地。
+- `upstreamIsBase: true`（例如 upstream 被误配成 `origin/master`）时 `remoteTarget` 为 `null`、`deleteRemote` 为 `false`，远端 master 永远不会被 `push --delete`。
+- 一次最多处理 100 个分支；需要做等价合并校验的分支单次最多 40 个、单分支最多 200 个提交，超出进 `warnings`。删除后复查 refs，仍存在的进 `warnings`。
 
 ## 远程分支删除安全规则
 

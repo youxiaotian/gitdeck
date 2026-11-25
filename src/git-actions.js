@@ -25,6 +25,10 @@ const {
   resolveRemoteTarget
 } = require("./git-summary");
 const {
+  previewMergedBranchCleanup,
+  cleanMergedBranches
+} = require("./branch-cleanup");
+const {
   openExplorer,
   openTerminal,
   openTortoiseGit,
@@ -40,6 +44,7 @@ async function runRepositoryAction(repository, body) {
   try {
     let output = "";
     let warnings = [];
+    let cleanup = null;
 
     switch (action) {
       case "fetch":
@@ -123,6 +128,19 @@ async function runRepositoryAction(repository, body) {
         break;
       case "mergeBranch":
         output = await mergeBranch(repository.path, body.name);
+        break;
+      // 一键清理已合并分支：预览只读；执行时服务端重新扫描并只用安全删除。
+      case "previewMergedCleanup":
+        cleanup = await previewMergedBranchCleanup(repository.path);
+        output = cleanup.output;
+        warnings = cleanup.skipped.map(
+          (item) => `${item.name}：${item.reason}`
+        );
+        break;
+      case "cleanMergedBranches":
+        cleanup = await cleanMergedBranches(repository.path);
+        output = cleanup.output;
+        warnings = cleanup.warnings;
         break;
       // 提交历史分支标签右键菜单：引用级动作。参数先经过 validateRevision /
       // validateCommitHash 校验，避免把任意字符串当作 revision 或选项。
@@ -211,7 +229,12 @@ async function runRepositoryAction(repository, body) {
     }
 
     const detail = await getRepositoryDetail(repository);
-    return { ...detail, output: output.trim(), warnings };
+    return {
+      ...detail,
+      output: output.trim(),
+      warnings,
+      ...(cleanup ? { cleanup } : {})
+    };
   } finally {
     release();
   }

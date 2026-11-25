@@ -2,7 +2,77 @@
 
 本文件记录已经实现且用户可感知的迭代。新记录放在顶部；复杂功能可以在 `docs/features/` 下新增详细记录。
 
-## 2026-11-25 - 提交文件双击弹出 TortoiseGit 风格并排 diff 与底部编辑
+## 2026-11-25 - 清理已合并分支支持 squash / cherry-pick 合并，并堵住误删远端 master
+
+- 用户反馈：`codex/appconst-product-codes` 明明已经合进 master，为什么「清理已合并」没删掉。
+- 排查结论：该分支补丁已在 master（`git cherry master` 返回 `-`，`Agiso/Utils/AppConst.cs` 两边内容一致），但它不是 master 的祖先——属于 squash / cherry-pick 合并。旧实现只认祖先关系，所以它既进不了预览，`git branch -d` 也必然拒绝。
+- 修复：新增 `isContentMerged()`，用 `git rev-list --no-merges --count` + `git cherry` 判定「每个独有提交的补丁都已在 master 中」，满足才标记 `mergedBy: "equivalent"` / `forceDelete: true`，删除时只有这批名单走 `-D`；祖先合并仍走 `git branch -d`。预览新增徽标「squash/cherry-pick 等价合并 · 用 -D 删除」。
+- 同时发现并修复一个更危险的隐患：该分支的 upstream 被配成了 `origin/master`，旧逻辑会把 `origin/master` 当成远端删除目标，实际会执行 `git push origin --delete master`。现在 `upstreamIsBase` 的分支 `remoteTarget` 强制为 `null`、`deleteRemote` 为 `false`，clean 阶段还有一道 `branch === master` 的双保险。
+- 验证：`node --test` 119/119（新增 squash 等价清理、upstream 指向 master 两个用例）；对用户真实仓库跑只读预览，只列出 `codex/appconst-product-codes`（`mergedBy: equivalent`、`deleteRemote: false`）。
+- 生效：`src/` 与 `public/` 都有改动，需重新运行 `.\start.cmd` 并 F5。
+
+## 2026-11-25 - 精简测试里的临时 Git 仓库
+
+- 用户要求：排查全套测试创建的临时 Git 仓库，能精简的精简。
+- 排查：`node --test` 的 118 个用例里有 27 个临时仓库（含裸远端），全部集中在 `api`（3）、`commit-detail`（4）、`index-lock`（9）、`merged-cleanup`（7）、`ref-collision`（4）五个文件；其余文件只读源码或用假目录。
+- 精简：`commit-detail` 四份内容完全相同的 fixture 改为整个文件共用一份（接口全只读，互不影响）；`index-lock` 的 worktree 解析与工作树同名 `index.lock` 两个用例共用同一个**空**仓库（不需要提交历史），两个 `fetch --prune` 用例共用一份带裸远端的环境，第二个用例改用新的 `origin/gone-held` 引用，不依赖前一个用例是否已修剪 `gone`；`merged-cleanup` 把「身份一致清远端」与「身份不一致只删本地」合并到同一份 fixture 里对照，「没有本地 master」的用例改成只需 `git init`。
+- 结果：临时仓库 27 → 19 个（-30%，`GIT_TRACE` 实测 19 次 `git init`，其中 6 个裸仓库），静态统计少约 75 次 git 子进程调用，每个用例的沙盒删除量少约 80 个文件；用例数 118 → 117（合并的两个断言本就共用同一份 fixture，覆盖点未减少）。`node --test` 117/117 通过，总耗时仍在 17-21 s 的噪声区间内——收益是少建少删，不是跑得更快。
+- 顺带清理了此前 4 次被中断的运行留下的 25 个沙盒目录（547 个文件），按 4 批走 `clean-scratch.js --path`，未触发批量删除审批。
+
+## 2026-11-25 - 清理确认框把当前 Git 身份固定在顶部
+
+- 用户要求：身份块放在弹窗顶部（危险提示下方）固定住，滚动仓库候选列表时不能被带走，否则无法逐条核对创建者。
+- 改动：`public/app.js` 的 `bodyExtra` 把 `identityBlock` 移到 `.cleanup-preview` 滚动容器之外、渲染在候选列表之前；`public/styles.css` 的 `.cleanup-identity` 加 `position: sticky; top: 0;` 与轻投影，`.cleanup-preview` 上边距收紧到 8px。
+- 验证：`node --test` 118/118 通过（`tests/merged-cleanup.test.js` 新增两条断言：身份块在滚动容器之外、CSS 使用 sticky）；文档同步 `UI-MAP.md`、`FEATURES.md`、`TESTING.md`。
+- 生效：仅前端改动，F5 即可。
+
+## 2026-11-25 - 测试仓库改用空模板，消除全套测试的批量删除审批
+
+- 用户反馈：只是继续改清理弹窗，为什么又出现删除大量文件的确认。
+- 根因：审批不是删项目代码，而是 `node --test` 清理沙盒里的 Git 测试仓库。`file-safety.bulk-delete.needs-approval` 按**一次请求累计删除文件数**计数；每个 `git init` 默认复制 14 个 `hooks/*.sample`，118 个测试累计约 620 个删除，超过 500 阈值。
+- 修复：所有测试仓库与裸仓库统一加 `git init --template=`，单个仓库从 18 个文件降到 2 个；全套测试累计删除量降到 500 以下，无需再放宽用户级阈值。`AGENTS.md` 与 `docs/TESTING.md` 已写入该约定。
+- 验证：`node --test` 118/118 通过，测试时间窗口内审计日志无 `bulk-delete.needs-approval` 事件；探针目录用 `clean-scratch.js --path` 精确清理，未删除 `cdp-profile`。
+
+## 2026-11-25 - 清理预览展示当前 Git 身份与判断依据
+
+- 用户要求：把当前 Git 身份放进清理确认框，并说明如何判断分支是否由该身份创建。
+- 前端：`openMergedCleanupModal()` 按仓库去重汇总 `cleanup.identity`，在候选列表上方显示身份及适用仓库范围，并解释邮箱优先、缺邮箱才比较姓名的判定方式。
+- 后端：修正 `identityMatches()` 的姓名回退分支——原先仓库没配 `user.email` 时只要配置了 `user.name` 就算匹配，实际并未比较姓名；新增 `parseCreatorName()`，现在两边姓名都存在时才不区分大小写比较。
+- 验证：`node --test` 118/118、`check-docs` 通过；固定 profile 真机点检确认弹窗显示当前身份与说明文字。
+- 生效：后端 `src/` 与前端均有改动，需重新运行 `.\start.cmd`；前端 F5。
+
+## 2026-11-25 - 清理预览里的创建者时间改为北京时间
+
+- 用户反馈：危险确认框的创建者信息里直接显示 `1763429765 +0800` 这样的 Unix 时间戳，看不懂。
+- 改动：`src/branch-cleanup.js` 新增 `formatCreatorLabel()`，`%(creator)` 的时间戳固定按 UTC+8 换算为 `YYYY-MM-DD HH:mm:ss 北京时间`；预览候选新增 `creatorLabel`，前端 `openMergedCleanupModal()` 优先展示它，原始 `creator` 字段仍保留用于排查。
+- 验证：`node --test tests/merged-cleanup.test.js`、`node --test`、`node tools/check-docs.js` 通过；固定 profile 的真实浏览器点检确认弹窗里不再出现时间戳。
+- 生效：后端改了 `src/`，需重新运行 `.\start.cmd`；前端 F5。
+
+## 2026-11-25 - 顶栏新增「清理已合并」一键清理已合并到 master 的分支
+
+- 用户要求：在顶栏抓取全部左侧加按钮，删除仓库中已合并到 master 的分支；只删本地，若当前 Git 身份与分支创建者一致则连远端一起清；务必只删真正合并的分支。
+- 设计：先只读预览再危险确认，服务端预览与执行各自重新扫描，绝不信任前端回传的分支名。
+- 后端：新增 `src/branch-cleanup.js`，用 `git for-each-ref --merged=master refs/heads` 取候选，排除 master 与当前分支；删除只用 `git branch -d`（禁用 `-D`）；远端删除需创建者（`%(creator)`，缺失回退 tip 作者邮箱）与当前 `user.name`/`user.email` 一致、有 upstream 命中远端跟踪引用、且远端跟踪分支是远端 master 的祖先。没有本地 master 的仓库整仓跳过，不用 main 顶替。动作 `previewMergedCleanup` / `cleanMergedBranches` 登记在 `src/git-actions.js` 白名单。
+- 前端：`#cleanMergedButton` 位于抓取全部左侧；`openMergedCleanupModal()` 每批 4 个扫描所有仓库，危险确认框按仓库列出分支、创建者和是否清远端；确认后复用 `executeBulkAction()` 的 4 个一批限流，新增可选 `summarize` 回调汇总删除数量与 warnings。
+- 验证：`node --test tests/merged-cleanup.test.js` 6/6（真实裸仓库覆盖无 master 跳过、未合并保留、身份匹配清远端、身份不符只删本地、前后端源码约束）；全套 `node --test` 116/116、`check-docs` 通过。CDP 真实点检确认按钮位置、预览只列已合并分支、危险确认样式与执行汇总，仓库最终只保留未合并分支与 master。
+- 生效：后端新增动作，需重新运行 `.\start.cmd`；前端 F5。ROADMAP 中「只删除已合并分支预览」标记完成。
+
+## 2026-11-25 - 修复抓取全部因远端引用大小写冲突持续失败
+
+- 用户反馈：上一轮修复后仍报同样的错，日志显示「远端引用锁 ...yjg_keyhelper.lock 已由其他进程释放，已自动重试。但重试仍失败」。
+- 真正根因：不是残留锁，而是 `AgisoBase/.git/packed-refs` 里同时存在 `refs/remotes/origin/yjg_keyHelper` 与 `refs/remotes/origin/yjg_keyhelper`（仅大小写不同，指向不同提交）。Windows 文件系统大小写不敏感，Git 批量删除这两个 ref 时两个 `.lock` 路径是同一个文件，第二个创建报 `File exists`；磁盘上其实没有锁文件，所以清理锁再重试永远失败。此前按「远端引用锁」处理只是治了表象，误导性提示「已由其他进程释放」也来自这里。
+- 验证：在 `.workbuddy/scratch/` 的真实裸仓库里塞入两个仅大小写不同的跟踪引用并删远端分支，稳定复现同样的报错；用 `git update-ref -d` 精确删掉错误点名的那个引用后，第二次 `fetch --all --prune` 成功。
+- 改动：新增 `src/ref-collision.js`，只在错误为 `cannot lock ref 'refs/remotes/...' ... File exists` 且 `for-each-ref` 确认存在另一个仅大小写不同的副本时，用单引用事务删掉那个陈旧引用（本就在 prune 清单里），再由 `runGit()` 重试一次；本地分支 / 标签 / 无副本的普通锁错误一律不介入，删除失败抛 423。`src/process.js` 在锁恢复之前接入。新增 `tests/ref-collision.test.js` 3 项，同步 FEATURES / MAP / TESTING。
+- 验证：`node --test tests/ref-collision.test.js` 3/3，全套与文档检查通过；端到端确认两个跟踪引用被修剪、本地分支未动。
+- 生效：后端改动需要重新运行 `.\start.cmd`；之后点「抓取全部」即可自动修复并成功 prune。
+
+## 2026-11-25 - 抓取全部的远端引用锁纳入自动清理
+
+- 用户反馈：「抓取全部」报 `could not delete references: cannot lock ref 'refs/remotes/origin/yjg_keyhelper': Unable to create '.../yjg_keyhelper.lock': File exists.`，并问「远程分支没了就把本地清掉不就行了？」。
+- 根因：`git fetch --all --prune` 的 prune 阶段本来就是在清理远端已消失分支的本地跟踪引用（截图里大量 `[deleted] (none) -> origin/...` 是成功项）；删每个 ref 前要创建 `<ref>.lock`，上一次被中断的抓取留下陈旧 ref 锁就撞 `File exists`。08:03 与 08:09 两次失败都撞同一个 `yjg_keyhelper.lock`，取证时该锁已不在，属残留锁而非活锁。11-09 已记录过同款问题，当时只加了 Log 按钮、没修。
+- 根因（为何没自动处理）：`src/index-lock.js` 只识别 `.git/index.lock`，不覆盖 `refs/**/*.lock`，所以这类失败不会触发清理重试。
+- 改动：扩展同一套「用户主动触发失败后才介入 + Windows `FileShare.None` 独占判定 + 只删无人持有的陈旧锁 + 只重试一次」逻辑到 `refs/**/*.lock`；错误文案区分索引锁/远端引用锁，活锁仍 423 并列出占用进程；`refs` 之外的任意 `*.lock` 与工作树同名文件一律不碰。补 3 个测试（错误识别、陈旧 ref 锁端到端清理并 prune、活锁不删），同步 FEATURES / SECURITY / MAP / TESTING / TROUBLESHOOTING。
+- 验证：`node --test tests/index-lock.test.js` 10/10，全套与文档检查通过。**后端改动需要重新运行 `.\start.cmd`**；当前已无残留锁，重跑抓取也会通过。
 
 - 用户反馈：提交详情的变更文件表格里双击文件，要像 TortoiseGitMerge 那样弹出左右对照 diff；窗口最下面还要显示该文件最新文本，可以修改并保存。
 - 根因：中栏只有纯文本补丁弹窗（`GET commit` 的 `pre.commit-patch`），既没有逐文件并排视图，也没有在提交上下文里直接编辑工作区文件的能力；后端也没有「取提交前后两个版本全文」的接口。

@@ -34,7 +34,7 @@ async function createFixture() {
   );
   const repoPath = path.join(root, "repo");
   await fs.mkdir(repoPath, { recursive: true });
-  runGit(repoPath, ["init", "-b", "main"]);
+  runGit(repoPath, ["init", "--template=", "-b", "main"]);
   runGit(repoPath, ["config", "user.name", "Commit Detail Test"]);
   runGit(repoPath, ["config", "user.email", "commit-detail@example.test"]);
   await fs.writeFile(path.join(repoPath, "README.md"), "line 1\n", "utf8");
@@ -78,11 +78,35 @@ async function createFixture() {
   };
 }
 
-test("提交详情返回元信息、逐文件状态和增删行数", async (context) => {
-  const fixture = await createFixture();
-  context.after(async () => {
-    await fs.rm(fixture.root, { recursive: true, force: true });
-  });
+// 下面四个用例都只读同一段提交历史，共用一份 fixture：
+// 建一份 fixture 需要 12 次 git 调用（init / 两次 config / 三次提交 / 三次 rev-parse），
+// 每个用例各建一份只是把测试时间和沙盒删除量乘上四倍。
+let fixturePromise = null;
+
+function sharedFixture() {
+  if (!fixturePromise) {
+    fixturePromise = createFixture();
+  }
+  return fixturePromise;
+}
+
+test.after(async () => {
+  if (!fixturePromise) {
+    return;
+  }
+  const created = await fixturePromise.catch(() => null);
+  if (created) {
+    await fs.rm(created.root, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 200
+    });
+  }
+});
+
+test("提交详情返回元信息、逐文件状态和增删行数", async () => {
+  const fixture = await sharedFixture();
 
   const detail = await getCommitDetail(fixture.repository, fixture.secondHash);
   assert.equal(detail.hash, fixture.secondHash);
@@ -121,11 +145,8 @@ test("提交详情返回元信息、逐文件状态和增删行数", async (cont
   });
 });
 
-test("根提交无父提交，二进制文件的增删行数记为 null", async (context) => {
-  const fixture = await createFixture();
-  context.after(async () => {
-    await fs.rm(fixture.root, { recursive: true, force: true });
-  });
+test("根提交无父提交，二进制文件的增删行数记为 null", async () => {
+  const fixture = await sharedFixture();
 
   const root = await getCommitDetail(fixture.repository, fixture.rootHash);
   assert.deepEqual(root.parents, []);
@@ -145,11 +166,8 @@ test("无效哈希在读取 git 之前就被拒绝", async () => {
   );
 });
 
-test("提交前后文件接口覆盖新增、删除、修改与根提交", async (context) => {
-  const fixture = await createFixture();
-  context.after(async () => {
-    await fs.rm(fixture.root, { recursive: true, force: true });
-  });
+test("提交前后文件接口覆盖新增、删除、修改与根提交", async () => {
+  const fixture = await sharedFixture();
 
   const modified = await getCommitFileContent(
     fixture.repository,
@@ -189,11 +207,8 @@ test("提交前后文件接口覆盖新增、删除、修改与根提交", async
   assert.equal(root.after.exists, true);
 });
 
-test("提交文件接口拒绝越界路径与二进制文件", async (context) => {
-  const fixture = await createFixture();
-  context.after(async () => {
-    await fs.rm(fixture.root, { recursive: true, force: true });
-  });
+test("提交文件接口拒绝越界路径与二进制文件", async () => {
+  const fixture = await sharedFixture();
 
   await assert.rejects(
     getCommitFileContent(fixture.repository, fixture.secondHash, "../secret.txt"),

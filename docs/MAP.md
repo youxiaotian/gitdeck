@@ -32,6 +32,7 @@
 | 分支切换/创建/合并 | `src/git-actions.js` | `checkoutBranch()`、`createBranch()`、`mergeBranch()`、`validateBranchName()` |
 | 历史徽标右键：引用级动作 | `src/git-actions.js` | `checkoutRef()`、`checkoutCommit()`、`createBranchAt()`、`createTagAt()`、`pushRef()`、`deleteRef()`、`validateRefArgument()`、`validateRevision()`、`validateCommitHash()`、`refExists()`、`splitRemoteRef()` |
 | 分支删除（本地+远程） | `src/git-actions.js` | `deleteBranches()` |
+| 已合并分支清理（只读预览 + 安全删除） | `src/branch-cleanup.js` | `previewMergedBranchCleanup()`、`cleanMergedBranches()`、`scan()`、`isContentMerged()`（squash / cherry-pick 补丁等价判定）、`parseCreatorName()`、`identityMatches()`、`isAncestor()`、`formatCreatorLabel()`（创建者时间转北京时间）；动作 `previewMergedCleanup` / `cleanMergedBranches` |
 | 提交差异（只读） | `src/git-actions.js` | `getCommitChanges()`（`patch` / `worktree` / `previous`，根提交回退） |
 | 提交详情（逐文件状态与增删行数） | `src/git-actions.js` | `getCommitDetail()`、`parseCommitDetail()`；`GET /api/repositories/:id/commit-detail` |
 | 提交前后文件全文（并排对照） | `src/git-actions.js` | `getCommitFileContent()`、`commitFileVersion()`；`GET /api/repositories/:id/commit-file` |
@@ -46,7 +47,8 @@
 | 目录浏览器 | `src/directories.js` | `listDirectories()`、`findExistingDirectory()`、`listSystemRoots()`、`listSolutions()` |
 | 目录选择器常用目录（用户自定义，无内置项） | `src/favorite-directories.js`、`src/routes.js` | `listFavorites()`、`addFavorite()`、`removeFavorite()`、`normalizeFavoriteKey()`、`favoriteLabel()`；`POST/DELETE /api/directories/favorites` |
 | 子进程封装 / 锁冲突重试 | `src/process.js` | `runProcess()`、`runGit()`（失败后 `recoverIndexLock()` + 只重试一次）、`gitAction()`、`toGitPath()`、`consumeRecoveryNotes()` |
-| 陈旧索引锁处理 | `src/index-lock.js` | `isIndexLockError()`、`resolveGitDir()`、`probeIndexLock()`（Windows `FileShare.None` 独占探测 + 占用进程清单）、`recoverIndexLock()`、`formatIndexLockHeldError()` |
+| 陈旧 Git 锁处理 | `src/index-lock.js` | `isIndexLockError()`、`extractLockPath()`（`index.lock` 与 `refs/**/*.lock`）、`resolveGitDir()`、`probeIndexLock()`（Windows `FileShare.None` 独占探测 + 占用进程清单）、`recoverIndexLock()`、`formatIndexLockHeldError()` |
+| 远端引用大小写冲突处理 | `src/ref-collision.js` | `isCaseCollisionError()`、`extractRefName()`、`findCaseCollision()`、`recoverRefCaseCollision()`；`runGit()` 失败时先于锁恢复调用，删除冲突的陈旧远端引用后重试一次 |
 | 单仓库动作锁 | `src/locks.js` | `acquireRepositoryLock()` |
 | 资源管理器/终端/TortoiseGit/VS Code | `src/shell.js` | `openExplorer()`、`openTerminal()`、`openTortoiseGit()`、`openVSCode()`、`findVSCodeLauncher()` |
 | 桌面壳：app 窗口与单实例 | `src/desktop.js` | `launchAppWindow()`、`probeInstance()`、`createHeartbeatWatchdog()`、`startHeartbeatWatchdog()`、`stopHeartbeatWatchdog()`、`touchHeartbeat()`、`loadWindowSize()`、`saveWindowSize()`、`findBrowser()` |
@@ -104,6 +106,7 @@
 | 提交详情接口测试 | `tests/commit-detail.test.js` |
 | 提交树点选与详情测试 | `tests/commit-selection.test.js` |
 | 提交文件并排对照测试 | `tests/commit-file-diff.test.js` |
+| 已合并分支清理测试 | `tests/merged-cleanup.test.js` |
 | 端到端 API 测试 | `tests/api.test.js` |
 | 解析工具测试 | `tests/git-utils.test.js` |
 | 项目文件约束测试 | `tests/project-files.test.js` |

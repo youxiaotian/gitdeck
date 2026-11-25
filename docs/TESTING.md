@@ -68,7 +68,7 @@ CDP 真实浏览器点检（复用固定沙盒 profile `.workbuddy/scratch/cdp-p
 
 ### `tests/commit-detail.test.js`
 
-在 `<repo>/.workbuddy/scratch/` 的真实 Git 仓库上验证提交详情只读接口：
+在 `<repo>/.workbuddy/scratch/` 的真实 Git 仓库上验证提交详情只读接口（四个用例共用一份 fixture，建一次仓库即可）：
 
 - 多行提交说明拆成 `subject` / `body` / `message`，父提交、作者、时间与完整哈希正确；
 - 修改 / 新增 / 删除文件的 `status`、`extension`、`added`、`removed` 按路径合并正确；
@@ -111,7 +111,32 @@ CDP 真实点检：复用固定沙盒 profile，隔离端口与数据目录，�
 - 无人持有的空锁 → 独占探测判定陈旧 → 自动删除 + 重试成功 + 结果里回报一次提示；
 - 用真实文件句柄模拟活锁 → 绝不删除，返回 423 且错误里列出 `PID`；
 - 用户场景端到端：`commitSelected` 撞上陈旧锁后仍能成功提交，恢复说明只出现一次；
-- 工作树里被跟踪的 `index.lock` 文件永不被删。
+- 工作树里被跟踪的 `index.lock` 文件永不被删；
+- `fetch --all --prune` 的远端引用锁：识别 `cannot lock ref ... File exists`、拒绝 `refs` 之外的 `*.lock`；在本地裸仓库造出「远端已删分支、本地仍跟踪」的场景后放一个陈旧 `refs/remotes/origin/gone.lock`，验证自动删除并重试成功、引用被修剪；用真实文件句柄模拟活锁时绝不删除并返回 423。
+
+### `tests/ref-collision.test.js`
+
+针对 Windows 大小写不敏感导致的 prune 失败：
+
+- 只把 `cannot lock ref 'refs/remotes/...' ... File exists` 识别为大小写冲突候选，本地分支与 `index.lock` 不算；
+- 在真实仓库的 `packed-refs` 里塞入 `keyHelper` / `keyhelper` 两个副本，确认 `findCaseCollision()` 只找回另一个大小写变体；删掉副本后返回 null，不介入；
+- 端到端验证 `fetch --all --prune` 撞冲突后自动删除陈旧远端引用并重试成功，两个跟踪引用都被修剪，本地 `refs/heads/keyHelper` 不受影响。
+
+### `tests/merged-cleanup.test.js`
+
+在 `.workbuddy/scratch/` 里创建带裸远端的真实 Git 仓库，验证：
+
+- 仓库只有 `main` 没有本地 `master` 时预览 `masterExists: false`、执行 422，且不删任何分支；
+- 预览只列出已合并到 master 的分支，master 本身、当前分支、未合并分支都不进候选；
+- 执行后只删已合并分支，未合并分支与 master 保留；删除分两组：祖先合并走 `git branch -d`，等价合并（`forceDelete: true`）才走 `-D`，源码断言不得对全部候选统一 `-D`；
+- squash / cherry-pick 场景：分支提交用 `git cherry-pick -n` + 换提交信息落到 master（保证不是祖先但 patch-id 等价），预览候选 `mergedBy: "equivalent"`、`forceDelete: true`，执行后该分支被删、真正未合并的分支保留；
+- upstream 指向 `origin/master` 的分支：候选 `upstreamIsBase: true`、`remoteTarget: null`、`deleteRemote: false`，执行后远端 `master` 仍然存在（防止 `push --delete master`）；
+- 同一份 fixture 里放一个「身份匹配」和一个「身份不匹配」的已合并分支做对照：身份匹配 + upstream 命中 + 远端跟踪分支已合并到 master 时才清远端（`deletedRemote: 1`），身份不匹配的那个只删本地、保留远端并给出 warnings；
+- `formatCreatorLabel()` 把 `%(creator)` 的 Unix 时间戳固定换算成北京时间，预览候选同时带可读的 `creatorLabel`，且不再包含原始时间戳；
+- `identityMatches()` 优先不区分大小写比较邮箱，只有仓库没配 `user.email` 时才不区分大小写比较创建者姓名与 `user.name`；
+- 前端顶栏按钮位于「抓取全部」左侧、点击走 `openMergedCleanupModal()`、只发只读预览、危险确认后才 `executeBulkAction("cleanMergedBranches", ids)`；`.cleanup-preview` 样式存在，预览渲染优先用 `creatorLabel`，等价合并的候选带 `.cleanup-preview-badge` 徽标，upstream 指向 master 的候选显示「仅删本地」；并在候选列表上方展示当前 Git 身份与身份判断说明；身份块在 `bodyExtra` 里位于 `.cleanup-preview` 滚动容器之外，`.cleanup-identity` 带 `position: sticky`，滚动列表时保持可见。
+
+CDP 真实点检（隔离端口/数据 + 固定沙盒 profile）：按钮文案「清理已合并」且在抓取全部左侧；点开后危险确认框只列出已合并的 `feature/done`、未合并的 `feature/wip` 未出现，确认按钮为危险样式；确认后 toast 汇总「删除 1 个本地分支」，仓库最终只剩 `feature/wip` 与 `master`。预览里的创建者显示 `YYYY-MM-DD HH:mm:ss 北京时间`，不再出现 Unix 时间戳；当前 Git 身份区块固定显示在危险提示下方、候选列表之上，把候选列表滚到底部后身份块的 `getBoundingClientRect().top` 不变，且它不是 `.cleanup-preview` 的后代节点。只清理探针仓库/数据/脚本，不删 Chrome profile。
 
 交互类改动另用 CDP 驱动真实浏览器点击验证（勾选 → 跨目录 → 批量添加 → 后端落盘与前端列表；右键徽标 → 菜单项、确认弹窗、差异弹窗；右键历史行非徽标处 → 不弹自定义菜单；文件列表普通点击 → Shift 点击 → 点范围内勾选框 → 批量勾选/取消 → 点范围外）。探针用独立端口 + 独立数据目录 + 沙盒测试仓库，不碰用户正在运行的 4321 服务与用户仓库。探针脚本与隔离数据放在 `.workbuddy/scratch/`，验证完用 `node tools/clean-scratch.js --path <repo 相对路径>` 精确清理；Chrome profile 固定复用 `.workbuddy/scratch/cdp-profile/`，验证完不删除，避免一次累计删除上千个缓存文件触发批量审批。
 
@@ -236,7 +261,7 @@ node tools/check-docs.js
 
 使用无头 Chrome 验证时：
 
-- 使用 `.workbuddy/scratch/` 内的独立 `--user-data-dir`；
+- 复用固定的 `.workbuddy/scratch/cdp-profile` 作为 `--user-data-dir`，不要为每次验证新建 profile；
 - 添加 `--no-sandbox --disable-gpu --disable-software-rasterizer`；
 - 需要 CDP 时添加 `--remote-debugging-port` 和 `--remote-allow-origins=*`；
 - 写入 Git 状态的流程必须使用 `<repo>/.workbuddy/scratch/` 内的临时仓库；
@@ -246,6 +271,9 @@ node tools/check-docs.js
 ## 测试数据规则
 
 - 所有临时目录、测试仓库、裸远端、Chrome profile 和探针脚本**一律放在 `.workbuddy/scratch/` 内**，用 `node tools/clean-scratch.js --new <prefix>` 创建。
+- 测试仓库统一用 `git init --template=` 创建（裸仓库也加 `--template=`），避免默认复制 14 个 `hooks/*.sample` 让全套测试累计删除量超过 500、重新触发批量删除审批。
+- 同一个测试文件里**只读**的断言共用一份 fixture，不要每个用例各建一份仓库；只需要 `.git` 结构的用例（如 worktree 解析）不要再建带提交历史的完整 fixture。当前全套约 19 个临时仓库（含裸远端），集中在 `api` / `commit-detail` / `index-lock` / `merged-cleanup` / `ref-collision` 五个文件。
+- 共用 fixture 时必须让每个用例自己准备前置状态（例如按需重建 `refs/remotes/origin/<name>`），不能依赖上一个用例留下的状态或执行顺序。
 - 不再在项目根目录创建 `.tmp-*`、`.ui-*`、`.chrome-*` 等散落目录。
 - 不再把测试仓库放到 `<repo>` 之外的父目录、用户目录或系统临时目录。
 - 清理只运行 `node tools/clean-scratch.js`；删除工作目录内指定目标用 `--path <repo 相对路径>`；不使用 `rm -rf` 或通配符批量删除。

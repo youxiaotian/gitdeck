@@ -11,6 +11,7 @@ const ROOT = path.resolve(__dirname, "..");
 const SCRATCH_ROOT = path.join(ROOT, ".workbuddy", "scratch");
 const {
   isIndexLockError,
+  isRefLockPath,
   extractLockPath,
   resolveGitDir,
   formatHolders,
@@ -35,24 +36,35 @@ function git(repositoryPath, args) {
   return result.stdout;
 }
 
-async function makeRepository(context) {
-  const base = path.join(
+function scratchBase(prefix) {
+  return path.join(
     SCRATCH_ROOT,
-    `index-lock-${process.pid}-${Date.now()}-${Math.random()
+    `${prefix}-${process.pid}-${Date.now()}-${Math.random()
       .toString(36)
       .slice(2, 8)}`
   );
-  const repositoryPath = path.join(base, "repo");
-  context.after(async () => {
-    await fs.rm(base, {
-      recursive: true,
-      force: true,
-      maxRetries: 5,
-      retryDelay: 150
-    });
+}
+
+function removeDir(target) {
+  return fs.rm(target, {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 150
   });
+}
+
+async function initRepository(repositoryPath) {
   await fs.mkdir(repositoryPath, { recursive: true });
-  git(repositoryPath, ["init", "-b", "main"]);
+  git(repositoryPath, ["init", "--template=", "-b", "main"]);
+}
+
+// 带一次提交、并留了一处未暂存修改的仓库：锁相关用例的通用起点。
+async function makeRepository(context) {
+  const base = scratchBase("index-lock");
+  const repositoryPath = path.join(base, "repo");
+  context.after(() => removeDir(base));
+  await initRepository(repositoryPath);
   git(repositoryPath, ["config", "user.name", "GitDeck Test"]);
   git(repositoryPath, ["config", "user.email", "gitdeck@example.test"]);
   await fs.writeFile(path.join(repositoryPath, "a.txt"), "one\n", "utf8");
@@ -61,6 +73,17 @@ async function makeRepository(context) {
   await fs.writeFile(path.join(repositoryPath, "a.txt"), "two\n", "utf8");
   return { base, repositoryPath, lockPath: path.join(repositoryPath, ".git", "index.lock") };
 }
+
+// 「worktree 解析」和「工作树同名 index.lock 不被删」只读仓库结构、不需要提交历史，
+// 共用同一个空仓库，省掉一次完整 fixture（init + 两次 config + add + commit）。
+const plainBase = scratchBase("index-lock-plain");
+const plainRepositoryPath = path.join(plainBase, "repo");
+const plainRepository = initRepository(plainRepositoryPath).then(() => ({
+  base: plainBase,
+  repositoryPath: plainRepositoryPath
+}));
+
+test.after(() => removeDir(plainBase));
 
 test("只把 Git 的 index.lock 冲突当成锁错误", () => {
   assert.equal(
@@ -122,8 +145,8 @@ test("活锁错误里打印占用进程、PID、判据与原始错误", () => {
   assert.match(formatIndexLockUnknownError("raw", null), /没有删除任何文件/);
 });
 
-test("worktree 的 .git 文件也能解析出真实 git 目录", async (context) => {
-  const { base, repositoryPath } = await makeRepository(context);
+test("worktree 的 .git 文件也能解析出真实 git 目录", async () => {
+  const { base, repositoryPath } = await plainRepository;
   const linkedPath = path.join(base, "linked");
   await fs.mkdir(path.join(linkedPath, ".git", "worktrees", "wt"), {
     recursive: true
@@ -242,8 +265,8 @@ test("提交选中文件撞上陈旧锁时自动清理、成功提交并回报�
   );
 });
 
-test("恢复逻辑不会碰工作树里的同名 index.lock 文件", async (context) => {
-  const { repositoryPath } = await makeRepository(context);
+test("恢复逻辑不会碰工作树里的同名 index.lock 文件", async () => {
+  const { repositoryPath } = await plainRepository;
   const tracked = path.join(repositoryPath, "index.lock");
   await fs.writeFile(tracked, "user file, not a git lock\n", "utf8");
 
@@ -260,4 +283,129 @@ test("恢复逻辑不会碰工作树里的同名 index.lock 文件", async (cont
     }
   );
   assert.equal(await fs.readFile(tracked, "utf8"), "user file, not a git lock\n");
+});
+
+// ---- git fetch --all --prune 的远端引用锁 ----
+
+const PRUNE_LOCK_ERROR =
+  "error: could not delete references: cannot lock ref 'refs/remotes/origin/yjg_keyhelper': " +
+  "Unable to create 'C:/repo/.git/refs/remotes/origin/yjg_keyhelper.lock': File exists.";
+
+function exists(target) {
+  return fs
+    .stat(target)
+    .then(() => true)
+    .catch(() => false);
+}
+
+// 两个 fetch --prune 用例共用同一份「远端已删 gone、本地仍跟踪」的环境：
+// 裸远端 + 工作仓库的搭建要 10 次 git 调用，没必要每个用例各搭一遍。
+const fetchFixture = (async () => {
+  const base = scratchBase("ref-lock");
+  const remotePath = path.join(base, "remote.git");
+  const repositoryPath = path.join(base, "work");
+  await fs.mkdir(remotePath, { recursive: true });
+  await fs.mkdir(repositoryPath, { recursive: true });
+  git(remotePath, ["init", "--bare", "--template=", "-b", "main"]);
+  git(repositoryPath, ["init", "--template=", "-b", "main"]);
+  git(repositoryPath, ["config", "user.name", "GitDeck Test"]);
+  git(repositoryPath, ["config", "user.email", "gitdeck@example.test"]);
+  await fs.writeFile(path.join(repositoryPath, "a.txt"), "one\n", "utf8");
+  git(repositoryPath, ["add", "."]);
+  git(repositoryPath, ["commit", "-m", "init"]);
+  git(repositoryPath, ["remote", "add", "origin", remotePath]);
+  git(repositoryPath, ["push", "-u", "origin", "main"]);
+  // 远端先有 gone 分支并被本地跟踪，随后远端删除它，留下待 prune 的引用。
+  git(repositoryPath, ["branch", "gone"]);
+  git(repositoryPath, ["push", "origin", "gone"]);
+  git(repositoryPath, ["fetch", "origin"]);
+  // 直接删远端裸仓库的分支：若用 push --delete，Git 会连带删掉本地跟踪
+  // 引用，就没有 prune 需要清理的东西了。
+  git(remotePath, ["branch", "-D", "gone"]);
+  return { base, remotePath, repositoryPath };
+})();
+
+test.after(() =>
+  fetchFixture.then(
+    (fixture) => removeDir(fixture.base),
+    () => {}
+  )
+);
+
+// 造一个「远端不存在、本地仍有」的远端跟踪引用，让下一次 prune 必然尝试删除它。
+// 用新的引用名而不是复用 gone：前一个用例可能已经把 gone 修剪掉，
+// 这样两个用例互不依赖执行顺序。
+function preparePrunableRef(repositoryPath, name) {
+  const head = git(repositoryPath, ["rev-parse", "main"]).trim();
+  git(repositoryPath, ["update-ref", `refs/remotes/origin/${name}`, head]);
+  return path.join(repositoryPath, ".git", "refs", "remotes", "origin", name);
+}
+
+test("fetch --prune 的远端引用锁错误被识别，refs 之外的 .lock 不认", () => {
+  assert.equal(isIndexLockError(PRUNE_LOCK_ERROR), true);
+  assert.equal(
+    extractLockPath(PRUNE_LOCK_ERROR),
+    path.resolve("C:/repo/.git/refs/remotes/origin/yjg_keyhelper.lock")
+  );
+  assert.equal(
+    isRefLockPath("C:\\repo\\.git\\refs\\remotes\\origin\\x.lock"),
+    true
+  );
+  const unrelated =
+    "fatal: Unable to create 'C:/repo/.git/hooks/pre-push.lock': File exists.";
+  assert.equal(isIndexLockError(unrelated), false);
+  assert.equal(extractLockPath(unrelated), null);
+});
+
+test("fetch --prune 撞上陈旧远端引用锁时自动清理并成功修剪", async (context) => {
+  if (process.platform !== "win32") {
+    return context.skip("锁占用探测依赖 Windows 独占打开语义");
+  }
+  const { repositoryPath } = await fetchFixture;
+  const refPath = path.join(
+    repositoryPath,
+    ".git",
+    "refs",
+    "remotes",
+    "origin",
+    "gone"
+  );
+  assert.equal(await exists(refPath), true, "本地应先有 origin/gone");
+  const lockPath = `${refPath}.lock`;
+  await fs.writeFile(lockPath, "", "utf8");
+
+  const output = await gitAction(repositoryPath, ["fetch", "--all", "--prune"]);
+  assert.match(output, /已自动删除并重试成功/);
+  assert.match(output, /远端引用锁/);
+  assert.match(output, /pruned|gone/);
+  assert.equal(await exists(lockPath), false, "陈旧 ref 锁必须已删除");
+  assert.equal(await exists(refPath), false, "远端已删除的引用应被修剪");
+});
+
+test("远端引用锁仍被占用时绝不删除，错误里列出占用进程", async (context) => {
+  if (process.platform !== "win32") {
+    return context.skip("锁占用探测依赖 Windows 独占打开语义");
+  }
+  const { repositoryPath } = await fetchFixture;
+  // 用一个上游不存在的引用，避免依赖上一个用例是否已经修剪掉 gone。
+  const refPath = preparePrunableRef(repositoryPath, "gone-held");
+  const lockPath = `${refPath}.lock`;
+  await fs.writeFile(lockPath, "", "utf8");
+  const handle = fsSync.openSync(lockPath, "r+");
+  try {
+    await assert.rejects(
+      () => gitAction(repositoryPath, ["fetch", "--all", "--prune"]),
+      (error) => {
+        assert.equal(error.statusCode, 423);
+        assert.match(error.message, /远端引用锁/);
+        assert.match(error.message, /不会删除正在使用的/);
+        assert.match(error.message, /PID \d+/);
+        return true;
+      }
+    );
+    assert.equal(await exists(lockPath), true, "活锁绝不能被删除");
+  } finally {
+    fsSync.closeSync(handle);
+    await fs.rm(lockPath, { force: true });
+  }
 });

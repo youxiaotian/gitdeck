@@ -139,14 +139,16 @@
 - `stagePaths()` 和 `commitSelected()` 使用 NUL 分隔的 pathspec 输入，规避 Windows 命令行长度限制。
 - `commitSelected()` 使用 `git commit --only`，不会提交其他已暂存文件。
 
-## 索引锁冲突的默认处理
+## Git 锁冲突的默认处理
 
-- 提交 / 暂存撞上 `Unable to create '.../.git/index.lock': File exists.` 时不再只抛英文原文。
+- 提交 / 暂存撞上 `Unable to create '.../.git/index.lock': File exists.`，或「抓取全部」撞上 `cannot lock ref 'refs/remotes/origin/xxx': Unable to create '.../xxx.lock': File exists.` 时，不再只抛英文原文。
+- 覆盖两类锁：`.git/index.lock`（写索引）与 `.git/refs/**/*.lock`（`fetch --all --prune` 删除远端已消失分支时创建）。`fetch --prune` 本身就是「远端分支没了就清掉本地跟踪引用」，只是被残留 ref 锁挡住；自动清理后重试即可完成修剪。
 - `src/index-lock.js` **只在用户主动触发的 git 命令失败时介入**，不注册任何后台巡检（后台碰仓库会与 TortoiseGit / IDE 抢 `.git`）。判据是 Windows 独占打开（`FileShare.None`）：
-  - **无人持有（陈旧锁）**：只删除 Git 目录内的 `.git/index.lock`，自动重试该命令一次；动作结果追加「已自动删除并重试成功」，`data/server.log` 留下 `[index-lock]` 记录。
+  - **无人持有（陈旧锁）**：只删除 Git 目录内的锁文件，自动重试该命令一次；动作结果追加「已自动删除并重试成功」，`data/server.log` 留下 `[index-lock]` 记录。
   - **仍有进程持有（活锁）**：绝不删除，返回 HTTP 423，错误提示里列出可能占用的进程（名称、PID、命令行；命令行包含该仓库路径的优先），并附占用判据与 Git 原始错误。
-  - **探测失败 / 锁不在 Git 目录内 / 无法确定 Git 目录**：一律保守不删，给出中文手动处理引导；工作树里被跟踪的同名 `index.lock` 文件永不被删。
+  - **探测失败 / 锁不在 Git 目录内 / 无法确定 Git 目录**：一律保守不删，给出中文手动处理引导；工作树里被跟踪的同名 `index.lock` 文件、`refs` 之外的任意 `*.lock` 永不被删。
 - `.git` 是文件（worktree / submodule）时会按 `gitdir:` 解析真实 Git 目录。
+- Windows 专有：`packed-refs` 里若有多个**仅大小写不同**的远端跟踪引用（如 `yjg_keyHelper` 与 `yjg_keyhelper`），`fetch --all --prune` 批量删除时两个 `.lock` 其实是同一个文件，会报 `cannot lock ref ... File exists`，但磁盘上并没有遗留锁。`src/ref-collision.js` 只在错误点名的引用确实有大小写副本时，用单引用事务 `git update-ref -d` 删掉那个陈旧引用（它本就在 prune 清单里），再由 `runGit` 重试一次；本地分支、标签、没有副本的普通锁错误一律不碰。
 - 多行错误详情在 toast 里完整展开：保留换行、可滚动、停留 20 秒，不会被默认 3 行截断。
 
 ## 分支管理
@@ -171,6 +173,25 @@
 - 每项的 `forceDelete` 决定使用 `git branch -d` 还是 `-D`。
 - 前端：`renderBranchList()`、`matchesBranchSearch()`、`openDeleteBranchesModal()`、`deleteSelectedBranches()`。
 - 整行选择：`toggleBranchSelection()` 和 `data-branch-row`。
+
+## 一键清理已合并分支
+
+**用户行为**
+
+- 顶栏「清理已合并」按钮先只读扫描**所有已添加仓库**，弹窗按仓库列出候选分支、创建者，以及是否会被同时清理远端；创建者时间固定显示为北京时间（`YYYY-MM-DD HH:mm:ss 北京时间`），不显示 Unix 时间戳；只有点确认才真正删除。
+- 只认本地 `master`：仓库没有 master 就整仓跳过，不用 `main` 顶替；当前检出分支和 master 本身永不删除。
+- 候选包含两类已合并分支，未真正合并的一律不出现：
+  - **祖先合并**：`git for-each-ref --merged=master` 认定 master 的祖先，走 `git branch -d`，由 Git 再校验一次；
+  - **等价合并**（squash / cherry-pick / rebase）：不是 master 的祖先，但 `git cherry master <branch>` 逐条返回等价，说明每个独有提交的补丁都已在 master 中。这类 Git 的 `-d` 必然拒绝，只在通过该校验后对这批名单使用 `-D`，预览里用「squash/cherry-pick 等价合并 · 用 -D 删除」徽标标出。
+- 弹窗在候选列表上方展示当前 Git 身份及判断依据；身份块固定在滚动区域之外（`sticky`），滚动仓库列表时始终可见。身份判定优先取分支创建记录 `%(creator)` 里的邮箱（缺失时回退分支最新提交的作者邮箱），与仓库 `user.email` 不区分大小写比较；只有仓库没配 `user.email` 时才改为比较创建者姓名与 `user.name`。
+- 默认只删本地。远端仅在「分支创建者与当前 Git 身份一致 + 有 upstream 命中远端跟踪分支 + 远端跟踪分支也已合并到 master」三条都满足时才一并 `git push --delete`；不匹配、识别不出创建者或远端未合并时只删本地。upstream 指向 `master`（例如被误配成 `origin/master`）时永远不删远端，避免 `push --delete master`。
+- 执行结果按仓库汇总删除的本地/远端数量，部分失败列出 warnings；支持 Log 面板逐条查看。
+
+**实现位置**
+
+- 后端：`src/branch-cleanup.js` 的 `previewMergedBranchCleanup()` / `cleanMergedBranches()`、`formatCreatorLabel()`（把 `%(creator)` 的 Unix 时间戳换算为北京时间）；动作 `previewMergedCleanup`、`cleanMergedBranches` 登记在 `src/git-actions.js` 白名单。
+- 前端：`openMergedCleanupModal()` 扫描并弹危险确认框，复用 `executeBulkAction()` 的 4 个一批限流；`summarize` 回调汇总删除结果。
+- DOM：`#cleanMergedButton`、`.cleanup-preview`。
 
 ## 右侧提交历史视图
 

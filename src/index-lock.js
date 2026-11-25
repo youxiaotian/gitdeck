@@ -1,12 +1,15 @@
 "use strict";
 
 // @module index-lock
-// .git/index.lock 冲突的默认处理：**只在用户主动触发的 git 命令失败时介入**，
+// Git 锁冲突的默认处理：**只在用户主动触发的 git 命令失败时介入**，
 // 不注册任何后台巡检（后台碰仓库会和 TortoiseGit / IDE 抢 .git）。
 //
-// 判据：Windows 上以 FileShare.None 独占打开锁文件。能打开 => 没有任何进程
-// 持有它，是陈旧锁，删除后重试一次；打不开 => 仍有进程持有，绝不删除，并把
-// 可能占用该仓库的进程一并写进错误提示。探测本身失败时一律保守不删。
+// 覆盖两类锁：
+//   - .git/index.lock（写索引 / add / commit 等）
+//   - .git/refs/**/*.lock（git fetch --all --prune 删除远端已消失的分支时）
+// 两者判据完全相同：Windows 上以 FileShare.None 独占打开锁文件。能打开 =>
+// 没有任何进程持有它，是陈旧锁，删除后重试一次；打不开 => 仍有进程持有，
+// 绝不删除，并把可能占用该仓库的进程一并写进错误提示。探测失败一律保守不删。
 
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -17,9 +20,23 @@ const { httpError } = require("./http");
 const execFileAsync = promisify(execFile);
 
 const LOCK_FILE = "index.lock";
+// fetch --prune 的错误形如：
+//   error: could not delete references: cannot lock ref 'refs/remotes/origin/x':
+//   Unable to create 'C:/repo/.git/refs/remotes/origin/x.lock': File exists.
+const REF_LOCK_PATTERN = /[\\/]refs[\\/].+\.lock$/i;
 const PROBE_TIMEOUT_MS = 8000;
 const MAX_HOLDERS = 10;
 const MAX_COMMAND_CHARS = 160;
+
+function isRefLockPath(candidate) {
+  return REF_LOCK_PATTERN.test(String(candidate));
+}
+
+function lockLabel(candidate) {
+  return isRefLockPath(candidate)
+    ? `远端引用锁 ${String(candidate).replace(/\\/g, "/")}`
+    : ".git/index.lock";
+}
 
 // 路径通过环境变量传入，脚本用 -EncodedCommand 执行：既避免引号 / 换行
 // 在 Windows 命令行里被拆开，也杜绝路径里特殊字符造成的命令注入。
@@ -67,7 +84,7 @@ if ($held) {
 } | ConvertTo-Json -Compress -Depth 5`;
 
 function isIndexLockError(message) {
-  if (typeof message !== "string" || !/index\.lock/i.test(message)) {
+  if (typeof message !== "string" || !extractLockPath(message)) {
     return false;
   }
   // 只认 Git 的锁冲突文案，避免把用户仓库里同名文件内容误判成锁错误。
@@ -77,12 +94,16 @@ function isIndexLockError(message) {
 }
 
 function extractLockPath(message) {
-  const match = message.match(/['"]([^'"\r\n]*index\.lock)['"]/i);
+  const match = message.match(/['"]([^'"\r\n]*\.lock)['"]/i);
   if (!match) {
     return null;
   }
   const candidate = path.resolve(match[1]);
-  return path.basename(candidate).toLowerCase() === LOCK_FILE ? candidate : null;
+  const isIndexLock = path.basename(candidate).toLowerCase() === LOCK_FILE;
+  if (!isIndexLock && !isRefLockPath(candidate)) {
+    return null;
+  }
+  return candidate;
 }
 
 // .git 可能是目录，也可能是 worktree / submodule 里写着 gitdir: 的文件。
@@ -110,11 +131,16 @@ function isUnder(child, parent) {
   );
 }
 
-// 只接受 git 目录内部的 index.lock；工作树里被跟踪的同名文件绝不能删。
+// 只接受 git 目录内部的 index.lock 或 refs/**/*.lock；工作树里被跟踪的
+// 同名文件、以及 refs 之外的任意 *.lock 都绝不能删。
 async function locateLock(repositoryPath, message) {
   const gitDir = await resolveGitDir(repositoryPath);
   const fromMessage = extractLockPath(message);
-  const fallback = gitDir ? path.join(gitDir, LOCK_FILE) : null;
+  // 已经是明确的远端引用锁时不要再回退到 index.lock，避免误删无关锁。
+  const fallback =
+    gitDir && !(fromMessage && isRefLockPath(fromMessage))
+      ? path.join(gitDir, LOCK_FILE)
+      : null;
   const candidates = [...new Set([fromMessage, fallback].filter(Boolean))];
 
   for (const candidate of candidates) {
@@ -122,12 +148,16 @@ async function locateLock(repositoryPath, message) {
     if (!stat || !stat.isFile()) {
       continue;
     }
-    if (
-      path.basename(candidate).toLowerCase() === LOCK_FILE &&
-      gitDir &&
-      isUnder(candidate, gitDir)
-    ) {
-      return { gitDir, lockPath: candidate, exists: true };
+    const validLock =
+      path.basename(candidate).toLowerCase() === LOCK_FILE ||
+      isRefLockPath(candidate);
+    if (validLock && gitDir && isUnder(candidate, gitDir)) {
+      return {
+        gitDir,
+        lockPath: candidate,
+        exists: true,
+        kind: isRefLockPath(candidate) ? "ref" : "index"
+      };
     }
     return { gitDir, lockPath: candidate, exists: true, unsafe: true };
   }
@@ -208,8 +238,9 @@ function formatHolders(holders) {
 }
 
 function formatIndexLockHeldError(rawMessage, probe) {
+  const label = probe?.lockPath ? lockLabel(probe.lockPath) : ".git/index.lock";
   return [
-    "仓库索引仍被其他进程占用，GitDeck 不会删除正在使用的 .git/index.lock。",
+    `仓库的 ${label} 仍被其他进程占用，GitDeck 不会删除正在使用的锁。`,
     "占用判定：以独占方式打开锁文件失败" +
       (probe.reason ? `（${probe.reason}）` : "") +
       "。",
@@ -217,7 +248,7 @@ function formatIndexLockHeldError(rawMessage, probe) {
     "可能持有该锁的进程：",
     formatHolders(probe.holders),
     "",
-    "请关闭上述程序后重试；若确认是残留锁，再手动移除 .git/index.lock。",
+    `请关闭上述程序后重试；若确认是残留锁，再手动移除 ${label}。`,
     `Git 原始错误：${rawMessage}`
   ].join("\n");
 }
@@ -243,7 +274,7 @@ async function recoverIndexLock(repositoryPath, rawMessage) {
     throw httpError(
       423,
       [
-        "检测到的 index.lock 不在仓库的 Git 目录内，为安全起见没有删除任何文件。",
+        `检测到的 ${lockLabel(location.lockPath)} 不在仓库的 Git 目录内，为安全起见没有删除任何文件。`,
         "GitDeck 只会自动清理 .git 目录里无人占用的陈旧锁；请手动检查该冲突。",
         `Git 原始错误：${rawMessage}`
       ].join("\n")
@@ -254,7 +285,7 @@ async function recoverIndexLock(repositoryPath, rawMessage) {
   }
   if (!location.exists) {
     return {
-      note: ".git/index.lock 已由其他进程释放，已自动重试。",
+      note: `${lockLabel(location.lockPath)} 已由其他进程释放，已自动重试。`,
       deleted: false
     };
   }
@@ -267,6 +298,7 @@ async function recoverIndexLock(repositoryPath, rawMessage) {
     );
   }
   if (probe.held) {
+    probe.lockPath = location.lockPath;
     throw httpError(423, formatIndexLockHeldError(rawMessage, probe));
   }
 
@@ -280,13 +312,15 @@ async function recoverIndexLock(repositoryPath, rawMessage) {
   }
   console.warn(`[index-lock] 已清理无人持有的陈旧锁：${location.lockPath}`);
   return {
-    note: "检测到无人占用的陈旧 .git/index.lock，已自动删除并重试成功。",
+    note: `检测到无人占用的陈旧 ${lockLabel(location.lockPath)}，已自动删除并重试成功。`,
     deleted: true
   };
 }
 
 module.exports = {
   isIndexLockError,
+  isRefLockPath,
+  lockLabel,
   extractLockPath,
   resolveGitDir,
   formatHolders,

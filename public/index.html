@@ -177,6 +177,10 @@
         <div class="global-summary" id="globalSummary"></div>
 
         <div class="topbar-actions">
+          <button class="button button-quiet" id="cleanMergedButton" type="button" aria-label="一键清理已合并到 master 的分支" title="清理所有仓库中已合并到 master 的本地分支；仅当分支创建者与当前 Git 身份一致时清理对应远端">
+            <svg class="icon"><use href="#i-git-branch"></use></svg>
+            <span>清理已合并</span>
+          </button>
           <button class="button button-quiet" id="refreshAllButton" type="button" aria-label="抓取所有仓库并刷新状态" title="抓取所有仓库（git fetch --all --prune）并刷新状态">
             <svg class="icon"><use href="#i-download"></use></svg>
             <span>抓取全部</span>

@@ -71,11 +71,11 @@ GIT_OPTIONAL_LOCKS=0
 
 这样 Git 不会因为没有权限创建 `.git/index.lock` 而失败。真正修改索引的 `git add` 和 `git commit` 仍然需要正常写入权限。
 
-## 陈旧索引锁的自动清理边界
+## 陈旧 Git 锁的自动清理边界
 
-`index.lock` 是 Git 的原子保护，没有 `--force` 可以绕过。`src/index-lock.js` 只在**用户主动触发的 git 命令失败后**处理，且必须同时满足：
+`index.lock` 与 `refs/**/*.lock` 都是 Git 的原子保护，没有 `--force` 可以绕过。`src/index-lock.js` 只在**用户主动触发的 git 命令失败后**处理，且必须同时满足：
 
-- 命中的是 Git 的锁冲突文案（不是任意包含 `index.lock` 的错误）；
+- 命中的是 Git 的锁冲突文案，且从中提取到的路径确认为 `index.lock` 或 Git 目录内的 `refs/**/*.lock`（不是任意包含 `.lock` 的错误）；
 - 锁文件位于真实 Git 目录内（`.git` 目录，或 `.git` 文件里 `gitdir:` 指向的目录）；
 - 以 `FileShare.None` 独占打开成功，即当前**没有任何进程持有该文件**；
 - 删除后只重试一次，不成循环；清理事件写入 `data/server.log`。
@@ -119,6 +119,8 @@ GIT_OPTIONAL_LOCKS=0
 批量删除分支可能部分成功。服务端通过 `warnings` 返回失败信息，UI 使用警告提示，不能误报全部成功。
 
 强制删除未合并分支默认关闭。只有用户明确勾选“强制删除未合并分支（-D）”后才执行：批量删除弹窗用 `#forceDeleteBranches`，提交历史徽标右键「删除引用」用 `#forceDeleteRef`，两者默认都不勾选，勾选后分别传 `forceDelete` / `force` 给后端。
+
+「一键清理已合并分支」是唯一在用户未勾选 `-D` 时使用强制删除的路径，边界如下：只对 `mergedBy: "equivalent"` 的候选使用 `-D`，该标记要求 `git cherry master <branch>` 逐条返回等价（每个独有提交的 patch-id 都已在 master 中），真实未合并的分支既不会进候选也不会被 `-D`；祖先合并的候选仍走 `git branch -d`。这部分候选在确认框里带「squash/cherry-pick 等价合并 · 用 -D 删除」徽标，用户确认整批清理即视为知情。
 
 ## 已知边界
 

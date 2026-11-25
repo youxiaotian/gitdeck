@@ -133,6 +133,7 @@
     selectionBar: document.getElementById("selectionBar"),
     selectionCount: document.getElementById("selectionCount"),
     globalSummary: document.getElementById("globalSummary"),
+    cleanMergedButton: document.getElementById("cleanMergedButton"),
     refreshAllButton: document.getElementById("refreshAllButton"),
     contextPanel: document.getElementById("contextPanel"),
     contextHistorySection: document.getElementById("contextHistorySection"),
@@ -223,6 +224,8 @@
     deleteBranch: "分支已删除",
     deleteBranches: "分支已删除",
     mergeBranch: "分支合并完成",
+    previewMergedCleanup: "清理候选已扫描",
+    cleanMergedBranches: "已合并分支清理完成",
     stashSave: "改动已保存到 Stash",
     stashPop: "Stash 已恢复",
     openExplorer: "已打开目录",
@@ -261,6 +264,8 @@
     pushRef: "引用推送失败",
     deleteRef: "引用删除失败",
     mergeBranch: "分支合并失败",
+    previewMergedCleanup: "清理候选扫描失败",
+    cleanMergedBranches: "已合并分支清理失败",
     stashSave: "Stash 保存失败",
     stashPop: "Stash 恢复失败"
   };
@@ -423,6 +428,9 @@
     document.getElementById("emptyScanButton").addEventListener("click", () =>
       openScanModal()
     );
+    elements.cleanMergedButton.addEventListener("click", () => {
+      openMergedCleanupModal().catch(() => {});
+    });
     // 顶部按钮由「只读本地状态」改为「抓取所有仓库」；只在用户点击时触发。
     elements.refreshAllButton.addEventListener("click", () =>
       fetchAllRepositories().catch(() => {})
@@ -3768,6 +3776,200 @@
     }
   }
 
+  // 顶部「清理已合并分支」：先只读扫描所有仓库，弹窗列出每个仓库的候选
+  // （分支名、创建者、是否可同时清远端），用户确认后才真正删除。
+  // 预览与执行都不发后台轮询，只在用户点击时触发。
+  async function openMergedCleanupModal() {
+    const repositories = state.repositories.slice();
+    if (!repositories.length || state.bulkBusy) {
+      return;
+    }
+    const button = elements.cleanMergedButton;
+    const label = button.querySelector("span");
+    button.disabled = true;
+    label.textContent = `扫描中 0/${repositories.length}`;
+    try {
+      const rows = [];
+      const failures = [];
+      // 与抓取全部一致，每批 4 个：预览虽只读，也不该一次拉起几十个 git。
+      for (let index = 0; index < repositories.length; index += 4) {
+        const batch = repositories.slice(index, index + 4);
+        const results = await Promise.allSettled(
+          batch.map(async (repository) => {
+            const result = await api(
+              `/api/repositories/${repository.id}/action`,
+              { method: "POST", body: { action: "previewMergedCleanup" } }
+            );
+            return { repository, cleanup: result.cleanup };
+          })
+        );
+        for (const result of results) {
+          if (result.status === "rejected") {
+            failures.push(result.reason?.message || "扫描失败");
+          } else if (result.value.cleanup) {
+            rows.push(result.value);
+          }
+        }
+        label.textContent = `扫描中 ${Math.min(index + batch.length, repositories.length)}/${repositories.length}`;
+      }
+
+      const withCandidates = rows.filter(
+        (row) => row.cleanup?.candidates?.length
+      );
+      const remoteCount = withCandidates.reduce(
+        (total, row) =>
+          total + row.cleanup.candidates.filter((item) => item.deleteRemote).length,
+        0
+      );
+      const localCount = withCandidates.reduce(
+        (total, row) => total + row.cleanup.candidates.length,
+        0
+      );
+      const equivalentCount = withCandidates.reduce(
+        (total, row) =>
+          total +
+          row.cleanup.candidates.filter((item) => item.mergedBy === "equivalent")
+            .length,
+        0
+      );
+      const noMaster = rows.filter((row) => row.cleanup?.masterExists === false);
+
+      // 同一批仓库可能有不同的 user.name/user.email，按身份去重展示。
+      const identityGroups = new Map();
+      for (const { repository, cleanup } of withCandidates) {
+        const name = cleanup.identity?.name || "";
+        const email = cleanup.identity?.email || "";
+        const key = `${name}\0${email}`;
+        if (!identityGroups.has(key)) {
+          identityGroups.set(key, { name, email, repositories: [] });
+        }
+        identityGroups.get(key).repositories.push(repository.name);
+      }
+      const identityItems = [...identityGroups.values()].map((group) => {
+        const label = group.email
+          ? `${group.name || "未命名"} <${group.email}>`
+          : group.name || "未识别到 Git 身份";
+        const scope =
+          group.repositories.length === 1
+            ? group.repositories[0]
+            : `${group.repositories.slice(0, 2).join("、")} 等 ${group.repositories.length} 个仓库`;
+        return `<li>${escapeHtml(label)} <span class="cleanup-identity-scope">（${escapeHtml(scope)}）</span></li>`;
+      }).join("");
+      const identityBlock = `
+        <div class="cleanup-identity">
+          <div class="cleanup-identity-title">当前 Git 身份</div>
+          <ul>${identityItems || "<li>未识别到 Git 身份（user.name / user.email 均为空）</li>"}</ul>
+          <p class="cleanup-identity-note">
+            判断方式：读取分支创建记录 <code>%(creator)</code> 中的邮箱（记录缺失时回退分支最新提交的作者邮箱），与仓库 <code>user.email</code> 不区分大小写比较；只有仓库没配 <code>user.email</code> 时才改为比较创建者姓名与 <code>user.name</code>。不匹配或识别不出创建者的分支只删本地；即使匹配，远端仍需在远端也已合并到 master 才会清理。
+          </p>
+        </div>
+      `;
+
+      if (!withCandidates.length) {
+        const detail = failures.length
+          ? `；${failures.length} 个仓库扫描失败：${failures[0]}`
+          : noMaster.length
+            ? `；${noMaster.length} 个仓库没有本地 master 分支`
+            : "";
+        showToast(
+          "没有可清理的分支",
+          `所有仓库都没有已合并到 master 的本地分支${detail}。`,
+          failures.length ? "warning" : "success"
+        );
+        return;
+      }
+
+      // 身份块放在滚动容器之外：滚动仓库列表时它固定不动，方便逐条核对。
+      const bodyExtra = `
+        ${identityBlock}
+        <div class="cleanup-preview">
+          <p class="cleanup-preview-summary">
+            共 <strong>${localCount}</strong> 个本地分支将被删除${
+              equivalentCount
+                ? `，其中 <strong>${equivalentCount}</strong> 个为 squash / cherry-pick 等价合并（补丁已在 master，按 <code>-D</code> 删除）`
+                : ""
+            }${
+              remoteCount
+                ? `，另有 <strong>${remoteCount}</strong> 个会同时清理远端`
+                : "，没有可清理的远端分支"
+            }。
+          </p>
+          ${withCandidates
+            .map(
+              ({ repository, cleanup }) => `
+                <div class="cleanup-preview-repo">
+                  <div class="cleanup-preview-repo-name">${escapeHtml(repository.name)}</div>
+                  <ul>
+                    ${cleanup.candidates
+                      .map(
+                        (item) => `<li>
+                          <code>${escapeHtml(item.name)}</code>
+                          <span class="cleanup-preview-meta">
+                            ${escapeHtml(item.creatorLabel || item.creator || item.creatorEmail || "创建者未知")}
+                            ${item.mergedBy === "equivalent" ? '<span class="cleanup-preview-badge">squash/cherry-pick 等价合并 · 用 -D 删除</span>' : ""}
+                            ${item.deleteRemote ? " · 同时清理远端" : item.upstreamIsBase ? " · upstream 指向 master，仅删本地" : !item.remoteTarget ? " · 无远端跟踪分支，仅删本地" : !item.identityMatch ? " · 创建者与当前身份不一致，仅删本地" : " · 远端未合并到 master，仅删本地"}
+                          </span>
+                        </li>`
+                      )
+                      .join("")}
+                  </ul>
+                </div>`
+            )
+            .join("")}
+          ${failures.length ? `<p class="cleanup-preview-warning">${failures.length} 个仓库扫描失败：${escapeHtml(failures[0])}</p>` : ""}
+          ${noMaster.length ? `<p class="cleanup-preview-warning">${noMaster.length} 个仓库没有本地 master 分支，已跳过。</p>` : ""}
+        </div>
+      `;
+      const ids = withCandidates.map((row) => row.repository.id);
+      showConfirm({
+        eyebrow: "批量清理",
+        title: `清理 ${localCount} 个已合并分支？`,
+        message:
+          "只删除上表中<strong>已合并到 master</strong> 的本地分支：普通合并出来的分支走 <code>git branch -d</code>，由 Git 再校验一次；squash / cherry-pick 合并的分支会逐个提交确认补丁都已在 master 里，才用 <code>-D</code> 删除。当前分支与 master 本身永不删除。远端分支仅在「分支创建者与当前 Git 身份一致、且远端跟踪分支已合并到 master」时才会一并清理。",
+        confirmLabel: `确认清理 ${localCount} 个分支`,
+        danger: true,
+        bodyExtra,
+        onConfirm: () =>
+          executeBulkAction("cleanMergedBranches", ids, {
+            summarize: ({ succeeded, failures, total }) => {
+              const deletedLocal = succeeded.reduce(
+                (sum, result) => sum + (result.cleanup?.deletedLocal?.length || 0),
+                0
+              );
+              const deletedRemote = succeeded.reduce(
+                (sum, result) => sum + (result.cleanup?.deletedRemote || 0),
+                0
+              );
+              const deletedEquivalent = succeeded.reduce(
+                (sum, result) =>
+                  sum +
+                  (result.cleanup?.deletedLocal || []).filter(
+                    (item) => item.mergedBy === "equivalent"
+                  ).length,
+                0
+              );
+              const warnings = succeeded.flatMap(
+                (result) => result.cleanup?.warnings || []
+              );
+              const message = [
+                `${total - failures.length}/${total} 个仓库完成清理：删除 ${deletedLocal} 个本地分支${deletedEquivalent ? `（其中 ${deletedEquivalent} 个为 squash / cherry-pick 等价合并）` : ""}${deletedRemote ? `、${deletedRemote} 个远端分支` : ""}。`,
+                ...warnings.slice(0, 3),
+                ...failures.slice(0, 2)
+              ].join("\n");
+              return {
+                title: failures.length || warnings.length ? "清理部分完成" : "已合并分支清理完成",
+                message,
+                type: failures.length || warnings.length ? "warning" : "success"
+              };
+            }
+          })
+      });
+    } finally {
+      button.disabled = false;
+      label.textContent = "清理已合并";
+    }
+  }
+
   async function selectRepository(id) {
     const repository = state.repositories.find((item) => item.id === id);
     if (!repository) {
@@ -5219,7 +5421,11 @@
     executeBulkAction(action, ids).catch(() => {});
   }
 
-  async function executeBulkAction(action, ids, { onProgress } = {}) {
+  async function executeBulkAction(
+    action,
+    ids,
+    { onProgress, summarize } = {}
+  ) {
     if (state.bulkBusy) {
       return;
     }
@@ -5229,6 +5435,7 @@
 
     try {
       const failures = [];
+      const succeeded = [];
       // 4 个一批：抓取全部仓库时不能一次拉起几十个 git 进程，
       // 否则会和正在操作同一批 .git 的 TortoiseGit / IDE 撞车。
       for (let index = 0; index < ids.length; index += 4) {
@@ -5249,6 +5456,8 @@
         for (const result of results) {
           if (result.status === "rejected") {
             failures.push(result.reason?.message || "操作失败");
+          } else {
+            succeeded.push(result.value);
           }
         }
         onProgress?.(Math.min(index + batch.length, ids.length));
@@ -5259,7 +5468,10 @@
       } else {
         render();
       }
-      if (failures.length) {
+      if (summarize) {
+        const summary = summarize({ succeeded, failures, total: ids.length });
+        showToast(summary.title, summary.message, summary.type || "success");
+      } else if (failures.length) {
         showToast(
           "批量操作部分完成",
           `${ids.length - failures.length} 个成功，${failures.length} 个失败：${failures[0]}`,
