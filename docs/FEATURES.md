@@ -81,6 +81,7 @@
 - 变更文件按真实目录层级显示。
 - 可在文件夹树视图和带完整路径的平铺列表之间切换。
 - 支持全部、未暂存、已暂存、未跟踪筛选。
+- 支持两种排序：按完整路径（默认）、按状态，都有正序 / 倒序，默认路径正序。工具区只有「路径」「状态」两个按钮：点另一个＝切换排序方式，再点一次当前那个＝翻转正序 / 倒序，箭头（`↑` / `↓`）直接标在当前按钮上。状态排序把冲突、新增/未跟踪、修改、重命名、复制、删除各自归并到一起（同状态内仍按路径），方便同类改动一次性 review；倒序把状态组顺序与组内路径一起反向（删除在前、新增在后）。目录树视图下排序只在同一目录内生效，文件夹本身仍按名称排。排序方式与方向分别存 `localStorage` 的 `gitdeck.fileSortMode` / `gitdeck.fileSortDirection`，切换后立即重排并结束旧的 Shift 框选。
 - 文件列表工具区的 `.sln` 按钮开启后进入「解决方案」模式：与 Git 状态完全无关，**只扫描当前选中仓库根目录第一层**的 `.sln`（含未发生改动、已提交的文件；**不递归子目录**，避免大仓库刷新卡顿），文件列表变成该仓库的 `.sln` 快捷列表；状态筛选条与批量暂存勾选隐藏。关闭后恢复普通 Git 变更视图。
 - 列表顶部提供搜索框（按路径过滤）与「重新扫描」。扫描结果按仓库 id 缓存在内存：切回已扫过的仓库、搜索都不会重复读磁盘；切换仓库时不关闭该模式，而是立即重建当前仓库的列表（未扫过则扫描）。
 - 单击选中后右侧预览显示仓库与相对路径；**双击列表项**或点击「用 Visual Studio 打开」直接打开该解决方案。
@@ -94,6 +95,7 @@
 
 - `collectChangedEntries()`
 - `renderFileTree()`、`renderTreeNode()`、`renderFlatFileList()`
+- 排序：`compareFileEntries()`（唯一比较入口，内部先算正序再按方向取反）、`compareFileEntriesAscending()`、`fileStatusRank()`、`FILE_STATUS_SORT_RANK`、`updateFileSortButtons()`、`fileSortHint()`；状态 `fileSortMode` / `fileSortDirection`（`localStorage` 键 `gitdeck.fileSortMode` / `gitdeck.fileSortDirection`）；DOM `[data-file-sort]`、`.file-sort-arrow`、CSS `.file-sort-group`
 - `updateFileViewToggle()`（同时切换 `solution-mode` 类）、`getVisibleEntries()`（解决方案模式返回当前仓库结果，普通模式按状态筛选）
 - `fetchSolutions({ force })`（只请求当前选中仓库的 solutions 接口、按 `state.solutionCache` 缓存）、`buildSolutionCatalog()`、`getVisibleSolutions()`、`makeSolutionKey()` / `findSolutionByKey()`
 - `renderSolutionView()`（独立视图）、`renderSolutionList()`、`renderSolutionPreview()`（只重建右侧预览）、`updateSolutionToolbar()`、`toSolutionEntry()`、`resolveFileEntry()`

@@ -479,6 +479,22 @@
                       <button type="button" data-file-filter="unstaged">未暂存</button>
                       <button type="button" data-file-filter="staged">已暂存</button>
                       <button type="button" data-file-filter="untracked">未跟踪</button>
+                      <div class="file-sort-group" role="group" aria-label="文件列表排序方式">
+                        <span class="file-sort-label">排序</span>
+                        <button
+                          type="button"
+                          class="active"
+                          data-file-sort="path"
+                          aria-pressed="true"
+                          title="按完整路径排序（当前正序），再点一次改为倒序"
+                        >路径<span class="file-sort-arrow" aria-hidden="true">↑</span></button>
+                        <button
+                          type="button"
+                          data-file-sort="status"
+                          aria-pressed="false"
+                          title="按文件状态归并：冲突 → 新增/未跟踪 → 修改 → 重命名 → 复制 → 删除，同状态内按路径排序，点击切换"
+                        >状态<span class="file-sort-arrow" aria-hidden="true"></span></button>
+                      </div>
                     </div>
                     <div class="solution-toolbar" id="solutionToolbar" hidden>
                       <input

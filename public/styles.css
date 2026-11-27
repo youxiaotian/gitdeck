@@ -2033,10 +2033,62 @@ body.is-resizing * {
 .file-filter-bar {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 3px;
   padding: 7px 8px;
   border-bottom: 1px solid #ece9e1;
   background: #fdfcf8;
+}
+
+/* 排序控件贴右侧，与左侧状态筛选分开：筛选决定「显示哪些」，
+   排序决定「怎么排」，两者互不影响。窄面板下会自动换到第二行，
+   所以用独立胶囊底而不是左侧竖线分隔。 */
+.file-sort-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  padding: 1px 3px 1px 5px;
+  border-radius: 5px;
+  background: #efede4;
+}
+
+.file-sort-label {
+  margin-right: 2px;
+  color: var(--ink-muted);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.file-sort-group button {
+  border-radius: 4px;
+}
+
+.file-filter-bar .file-sort-group button:hover {
+  background: #ffffff;
+}
+
+/* 箭头直接标在当前排序方式的按钮上：↑ 正序 / ↓ 倒序。
+   未选中的按钮保留同宽占位（透明），切换时不挤动相邻按钮。 */
+.file-sort-group .file-sort-arrow {
+  display: inline-block;
+  width: 0.85em;
+  margin-left: 2px;
+  font-size: 10px;
+  line-height: 1;
+  text-align: center;
+  opacity: 0;
+}
+
+.file-sort-group button.active .file-sort-arrow {
+  opacity: 1;
+}
+
+.file-filter-bar .file-sort-group button.active {
+  background: #ffffff;
+  color: var(--blue);
+  box-shadow: var(--shadow-sm);
 }
 
 .file-filter-bar button {

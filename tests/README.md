@@ -11,6 +11,7 @@ node --test
 - `project-files.test.js`：启动脚本换行格式和 `.gitattributes` 约束。
 - `git-utils.test.js`：解析和路径工具的独立测试。
 - `api.test.js`：本地服务 + 真实临时 Git 仓库 + 裸远端的端到端测试。
+- `file-sort.test.js`：文件列表排序（路径/状态 × 正序/倒序）纯函数与排序控件约束。
 
 ## 测试数据规则
 

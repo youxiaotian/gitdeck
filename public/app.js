@@ -48,6 +48,12 @@
     solutionsLoading: false,
     solutionsRequest: 0,
     fileTreeMode: "tree",
+    // 文件列表排序方式："path" 按完整路径（默认，与历史行为一致）；
+    // "status" 按文件状态归并，让新增/修改/删除各自聚在一起方便 review。
+    fileSortMode: "path",
+    // 排序方向："asc" 正序（默认）/ "desc" 倒序。倒序是正序结果整体反转，
+    // 两种排序方式都适用。
+    fileSortDirection: "asc",
     selectedFile: null,
     selectedFiles: new Set(),
     // Shift 框选是一层独立于「提交勾选」的临时选区：锚点 + 可见范围内的路径。
@@ -284,6 +290,8 @@
     state.workspaces = bootstrap.workspaces || [];
     state.version = bootstrap.version || "1.0.0";
     state.fileTreeMode = resolveInitialFileTreeMode();
+    state.fileSortMode = resolveInitialFileSortMode();
+    state.fileSortDirection = resolveInitialFileSortDirection();
     elements.versionLabel.textContent = `v${state.version}`;
     state.activeWorkspaceId = resolveInitialWorkspaceId();
     const activeRepositories = getActiveRepositories();
@@ -412,6 +420,43 @@
       window.localStorage.setItem("gitdeck.fileTreeMode", state.fileTreeMode);
     } catch {
       // 文件视图偏好持久化属于可选能力。
+    }
+  }
+
+  function resolveInitialFileSortMode() {
+    try {
+      const stored = window.localStorage.getItem("gitdeck.fileSortMode");
+      return stored === "status" ? "status" : "path";
+    } catch {
+      return "path";
+    }
+  }
+
+  function persistFileSortMode() {
+    try {
+      window.localStorage.setItem("gitdeck.fileSortMode", state.fileSortMode);
+    } catch {
+      // 排序偏好持久化属于可选能力。
+    }
+  }
+
+  function resolveInitialFileSortDirection() {
+    try {
+      const stored = window.localStorage.getItem("gitdeck.fileSortDirection");
+      return stored === "desc" ? "desc" : "asc";
+    } catch {
+      return "asc";
+    }
+  }
+
+  function persistFileSortDirection() {
+    try {
+      window.localStorage.setItem(
+        "gitdeck.fileSortDirection",
+        state.fileSortDirection
+      );
+    } catch {
+      // 排序方向持久化属于可选能力。
     }
   }
 
@@ -1468,6 +1513,7 @@
         );
       }
     );
+    updateFileSortButtons();
 
     const activeEntry = state.selectedFile
       ? entries.find((entry) => entry.path === state.selectedFile.path)
@@ -1559,9 +1605,7 @@
             !entry.groups.has("untracked")
         };
       })
-      .sort((left, right) =>
-        left.path.localeCompare(right.path, "zh-CN")
-      );
+      .sort(compareFileEntries);
   }
 
   function makeSolutionKey(repositoryId, relativePath) {
@@ -2090,9 +2134,7 @@
 
   function renderFlatFileList(entries) {
     return [...entries]
-      .sort((left, right) =>
-        left.path.localeCompare(right.path, "zh-CN")
-      )
+      .sort(compareFileEntries)
       .map((entry) => {
         const status = fileStatus(entry.file, entry.primaryGroup);
         const batchSelected = state.selectedFiles.has(entry.path);
@@ -2165,9 +2207,7 @@
     const folders = [...node.directories.entries()].sort((left, right) =>
       left[0].localeCompare(right[0], "zh-CN")
     );
-    const files = node.files.sort((left, right) =>
-      left.path.localeCompare(right.path, "zh-CN")
-    );
+    const files = node.files.sort(compareFileEntries);
     const folderHtml = folders
       .map(([name, child]) => {
         const folderPath = parentPath ? `${parentPath}/${name}` : name;
@@ -2837,6 +2877,83 @@
       className: classMap[letter] || "",
       label: labelMap[letter] || "变更"
     };
+  }
+
+  // 按状态归并的排序权重：冲突最需要处理放最前，其次新增/未跟踪、修改、
+  // 重命名、复制、删除，未知状态垫底。未跟踪(U)与新增(A)同组——对 review
+  // 来说它们都是「新文件」，没必要拆开。
+  const FILE_STATUS_SORT_RANK = {
+    "!": 0,
+    U: 1,
+    A: 1,
+    M: 2,
+    R: 3,
+    C: 4,
+    D: 5
+  };
+
+  function fileStatusRank(entry) {
+    if (!entry || !entry.file) {
+      return 6;
+    }
+    const letter = fileStatus(entry.file, entry.primaryGroup).letter;
+    const rank = FILE_STATUS_SORT_RANK[letter];
+    return rank === undefined ? 6 : rank;
+  }
+
+  // 文件列表唯一排序入口：平铺列表、目录树内的文件、默认选中项都走它，
+  // 保证三处顺序一致。状态排序时同状态内仍按路径，结果稳定可预期。
+  // 倒序把状态权重与路径一起反向：状态组顺序翻转，组内路径也从后往前。
+  function compareFileEntries(left, right) {
+    const ascending = compareFileEntriesAscending(left, right);
+    return state.fileSortDirection === "desc" ? -ascending : ascending;
+  }
+
+  function compareFileEntriesAscending(left, right) {
+    if (state.fileSortMode === "status") {
+      const diff = fileStatusRank(left) - fileStatusRank(right);
+      if (diff !== 0) {
+        return diff;
+      }
+    }
+    return left.path.localeCompare(right.path, "zh-CN");
+  }
+
+  // 排序按钮只有「路径 / 状态」两个：点未选中的那个＝切换到该排序方式，
+  // 点已选中的那个＝就地翻转正序 / 倒序，不需要第三个按钮。
+  function updateFileSortButtons() {
+    const descending = state.fileSortDirection === "desc";
+    elements.fileFilterBar
+      .querySelectorAll("[data-file-sort]")
+      .forEach((button) => {
+        const mode = button.dataset.fileSort === "status" ? "status" : "path";
+        const active = mode === state.fileSortMode;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+
+        const arrow = button.querySelector(".file-sort-arrow");
+        if (arrow) {
+          // 未选中的按钮保留箭头占位（CSS 里 opacity: 0），切换时不挤动布局。
+          arrow.textContent = active ? (descending ? "↓" : "↑") : "↑";
+        }
+
+        const hint = fileSortHint(mode, descending, active);
+        button.title = hint;
+        button.setAttribute("aria-label", hint);
+      });
+  }
+
+  function fileSortHint(mode, descending, active) {
+    const base =
+      mode === "status"
+        ? "按文件状态归并：冲突 → 新增/未跟踪 → 修改 → 重命名 → 复制 → 删除，同状态内按路径"
+        : "按完整路径排序";
+    if (!active) {
+      return `${base}，点击切换到该排序`;
+    }
+    return descending
+      ? `${base}（当前倒序），再点一次改回正序`
+      : `${base}（当前正序），再点一次改为倒序`;
   }
 
   function updateComposerState() {
@@ -4370,6 +4487,27 @@
     const commitRow = event.target.closest("[data-commit-hash]");
     if (commitRow) {
       selectCommitFromRow(commitRow);
+      return;
+    }
+
+    const fileSort = event.target.closest("[data-file-sort]");
+    if (fileSort) {
+      const mode = fileSort.dataset.fileSort === "status" ? "status" : "path";
+      if (mode !== state.fileSortMode) {
+        // 换排序方式：方向沿用当前选择（正序/倒序是独立偏好）。
+        state.fileSortMode = mode;
+        persistFileSortMode();
+      } else {
+        // 再点一次当前排序方式：就地翻转正序 / 倒序。
+        state.fileSortDirection =
+          state.fileSortDirection === "desc" ? "asc" : "desc";
+        persistFileSortDirection();
+      }
+      // 顺序变了，旧范围不再对应屏幕上的行。
+      resetFileRange();
+      if (state.detail) {
+        renderChanges(state.detail.summary);
+      }
       return;
     }
 

@@ -185,6 +185,11 @@ render()
 
 - `fileTreeMode = "tree"`：按目录层级递归渲染。
 - `fileTreeMode = "flat"`：按完整路径排序后平铺显示。
+- `fileSortMode = "path"`（默认）：只按完整路径排序，与历史行为一致。
+- `fileSortMode = "status"`：按状态归并，权重见 `FILE_STATUS_SORT_RANK`（冲突 → 新增/未跟踪 → 修改 → 重命名 → 复制 → 删除 → 未知），同状态内仍按路径。目录树视图下只在同一目录内生效，文件夹始终按名称排。
+- `fileSortDirection = "asc"`（默认）/ `"desc"`：两种排序方式都支持，方向对两种方式共用一份设置。倒序由 `compareFileEntries()` 对正序比较结果取反实现——状态组顺序翻转，组内路径也从后往前（不是简单把数组倒过来，稳定性一致）。
+- 两个视图、两种排序、两个方向共用 `compareFileEntries()`：`collectChangedEntries()`（列表顺序、默认选中项、`全选当前` 的作用顺序）、`renderFlatFileList()`、`renderTreeNode()` 都走它，避免三处顺序不一致。
+- 排序控件在 `#fileFilterBar` 右侧（`[data-file-sort]` 只有「路径 / 状态」两个按钮，`.file-sort-group` 胶囊底）：点未选中的那个＝切换排序方式，再点一次已选中的那个＝就地翻转正序 / 倒序，没有独立的方向按钮。箭头直接标在当前按钮上（`.file-sort-arrow`：`↑` 正序 / `↓` 倒序），未选中的按钮保留同宽透明占位，避免切换时挤动布局。切换时把 `state.fileSortMode` / `state.fileSortDirection` 落 `localStorage` 的 `gitdeck.fileSortMode` / `gitdeck.fileSortDirection` 并重绘，同时 `resetFileRange()`（可见顺序变了，旧框选失效）。按钮的 `title` / `aria-label` 由 `fileSortHint()` 同步成「当前正序/倒序，再点一次…」。左栏窄于约 300px 时整组控件自动换到筛选行下方右对齐。
 - 两种视图共用筛选、勾选、预览和批量操作。
 - 当前视图保存在 `localStorage` 的 `gitdeck.fileTreeMode`。
 - Shift 框选：普通点击文件行设起点，Shift 点击另一行按**可见顺序**高亮整段（不切预览、不打断编辑器），再点范围内任一勾选框把整段写入 `selectedFiles`；Shift + 点勾选框可一步完成。范围里折叠隐藏的文件不参与。点范围外、切筛选/视图/仓库、折叠目录或按 Esc 结束框选。

@@ -2,6 +2,32 @@
 
 本文件记录已经实现且用户可感知的迭代。新记录放在顶部；复杂功能可以在 `docs/features/` 下新增详细记录。
 
+## 2026-11-27 - 排序方向合并进「路径 / 状态」按钮
+
+- 用户反馈：「正序 / 倒序」单独占一个按钮太麻烦，箭头应该直接标在「路径 / 状态」按钮上，点按钮就切换。
+- 前端：删掉 `[data-file-sort-direction]` 第三个按钮。现在点未选中的「路径」/「状态」＝切换排序方式（方向沿用当前设置），再点一次已选中的那个＝就地翻转正序 / 倒序。
+- 箭头用按钮内的 `.file-sort-arrow`（`↑` 正序 / `↓` 倒序），只在 `.active` 按钮上 `opacity: 1`，未选中的按钮保留同宽透明占位，切换时不挤动相邻按钮；`title` / `aria-label` 由 `fileSortHint()` 输出「当前正序，再点一次改为倒序」这类说明。
+- 验证：`node --test` 128/128（`tests/file-sort.test.js` 的源码约束改成「不应再有 `data-file-sort-direction`」+ 折返方向逻辑存在）；CDP 连续点击实测四种组合与 `localStorage` 写入。
+- 生效：仅前端改动，F5 即可。
+
+## 2026-11-27 - 文件列表排序支持正序 / 倒序
+
+- 用户反馈：排序只有默认一种方向，路径排序也应该能切正序 / 倒序；默认用文件（路径）正序。
+- 前端：排序胶囊里新增方向按钮 `[data-file-sort-direction]`（文案 `↑ 正序` / `↓ 倒序`，与「路径 / 状态」之间用一条竖线区分角色），`state.fileSortDirection` 默认 `asc`，落 `localStorage` 的 `gitdeck.fileSortDirection`。
+- 比较器拆成 `compareFileEntriesAscending()`（按状态权重 + 路径算正序）与 `compareFileEntries()`（按方向对正序结果取反），三处渲染入口仍然只调后者。倒序因此是「状态组顺序翻转 + 组内路径从后往前」，而不是把数组简单倒过来。
+- 切换方向与切换排序方式走同一套收尾：`resetFileRange()`（可见顺序变了）+ `renderChanges()`；`updateFileSortButtons()` 同时同步字段按钮的 `aria-pressed` 与方向按钮的文案、`title`、`aria-label`。
+- 验证：`node --test` 128/128（`tests/file-sort.test.js` 补两条倒序用例 + 方向按钮与持久化约束）；CDP 实测四种组合（当前用户仓库，平铺视图）：路径正序 `README.md → static/SimplifiedChineseConverter.md → ExtensionApi.md`，路径倒序恰好相反；状态正序 `U → M → M`，状态倒序 `M → M → U` 且 M 之间路径也倒序；`localStorage` 写入 `desc`，按钮文案随之切换。480px 左栏单行显示，250px 默认宽度整组换行右对齐。
+- 生效：仅前端改动，F5 即可。
+
+## 2026-11-27 - 文件列表支持按状态排序
+
+- 用户反馈：文件列表在路径顺序下，新增加在中间、修改和删除交替出现，review 同类改动要一行行找；希望在文件列表工具区加排序，把新增 / 修改 / 删除各自归并到一起。
+- 前端：`#fileFilterBar` 右侧新增排序控件（`[data-file-sort="path"]` / `[data-file-sort="status"]`，胶囊底 + 当前项白底蓝字），状态存 `state.fileSortMode` 并持久化到 `localStorage` 的 `gitdeck.fileSortMode`；默认 `path`，与改动前行为一致。
+- 排序入口统一成 `compareFileEntries()`：`collectChangedEntries()`（默认选中项与「全选当前」的顺序）、`renderFlatFileList()`、`renderTreeNode()` 共用同一比较器。状态权重 `FILE_STATUS_SORT_RANK` 为 冲突 → 新增/未跟踪 → 修改 → 重命名 → 复制 → 删除 → 未知，未跟踪与新增同组（都是「新文件」），同状态内仍按路径，结果稳定。目录树视图只在同一目录内生效，文件夹本身仍按名称排。
+- 切换排序会调用 `resetFileRange()`：可见顺序变了，旧的 Shift 框选不再对应屏幕上的行。
+- 验证：`node --test` 126/126（新增 `tests/file-sort.test.js`，直接从 `public/app.js` 抽取排序纯函数执行，不复制逻辑）；CDP 隔离实例（沙盒演示仓库 + 临时服务 4399 + 固定 `cdp-profile`）实测平铺列表：路径排序为 `M docs/Guide.md → M src/A.cs → M src/B.cs → D src/Old.cs → R src/Renamed.cs → A src/Staged.cs → U src/Untracked.txt`，切到状态排序后为 `A Staged.cs → U Untracked.txt → M Guide.md → M A.cs → M B.cs → R Renamed.cs → D Old.cs`；左栏 480px 时排序控件与筛选同一行，250px 默认宽度自动换到第二行右对齐，无溢出。
+- 生效：仅前端改动，F5 即可。
+
 ## 2026-11-25 - 清理确认框每行加勾选框，默认全选可逐条排除
 
 - 用户要求：候选行前面加勾选框、默认选中，复核时拿不准的分支可以不勾、不清理。
