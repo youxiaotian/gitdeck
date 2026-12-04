@@ -99,6 +99,20 @@
 
 返回：`200 { "workspace": { ... } }`。
 
+### `POST /api/workspaces/reorder`
+
+保存工作区在下拉列表里的顺序（拖拽排序）。
+
+```json
+{
+  "ids": ["ws_cardbag", "workspace-default", "ws_multi"]
+}
+```
+
+`ids` 必须完整覆盖当前所有工作区且不能重复，否则返回 400 且不改动已保存顺序。顺序直接落在 `data/repositories.json` 的 `workspaces` 数组上，不影响任何仓库的归属或 `orders`。
+
+返回：`200 { "workspaces": [ ... ] }`，按新顺序排列。
+
 ### `DELETE /api/workspaces/:id`
 
 删除工作区，并摘除所有仓库对该工作区的归属；失去全部归属的仓库移动到第一个剩余工作区。最后一个工作区不能删除。

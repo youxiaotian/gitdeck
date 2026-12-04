@@ -21,7 +21,8 @@ const {
   removeRepositoriesFromWorkspace,
   removeRepository,
   renameWorkspace,
-  reorderRepositories
+  reorderRepositories,
+  reorderWorkspaces
 } = require("./workspace");
 const {
   discoverRepositories,
@@ -109,6 +110,17 @@ async function handleApi(request, response, url) {
     const body = await readJson(request);
     const workspace = await createWorkspace(body.name);
     sendJson(response, 201, { workspace });
+    return;
+  }
+
+  // 必须早于下面的 /api/workspaces/:id 匹配：'reorder' 也会命中该正则。
+  if (
+    request.method === "POST" &&
+    url.pathname === "/api/workspaces/reorder"
+  ) {
+    const body = await readJson(request);
+    const workspaces = await reorderWorkspaces(body.ids);
+    sendJson(response, 200, { workspaces });
     return;
   }
 

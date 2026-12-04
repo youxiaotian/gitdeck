@@ -51,6 +51,7 @@ data/repositories.json
 - 每个仓库的 `workspaceIds` 至少包含一个有效工作区 ID；一个仓库可以同时归属多个工作区。
 - 同一个仓库（按路径）在顶层列表中只能出现一次。
 - 每个仓库的 `orders` 是"工作区 ID → 顺序号"映射；仓库在每个工作区内的显示顺序由 `orders[workspaceId]` 决定，从 0 开始且在该工作区内连续。
+- 顶层 `workspaces` 数组顺序承载工作区在下拉里的显示顺序（由 `POST /api/workspaces/reorder` 重排），不属于 `orders` 那套仓库排序，两者互不影响。
 - 顶层 `repositories` 数组顺序是插入顺序，不承载显示语义；显示顺序由前端按当前工作区的 `orders` 排序。
 - 仓库 ID 是规范化绝对路径的小写 SHA-1，截取 12 位十六进制。
 - 工作区 ID 通常是 `ws_` 加 12 位随机十六进制；迁移默认工作区固定为 `workspace-default`。

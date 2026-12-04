@@ -208,6 +208,7 @@ render()
 - 点击 `#workspaceSwitcher` 展开或收起。
 - 点击 `#workspacePicker` 外部自动关闭。
 - `data-workspace-switch` 项切换工作区并保存到本地存储。
+- 每行左侧有拖拽手柄 `.workspace-drag-handle`，整行 `draggable="true"`（行内切换按钮也标了 `draggable`，否则按住名称起拖在部分浏览器不生效），拖拽排序复用与仓库列表相同的「上半插入前 / 下半插入后」判定；顺序重排的是 `state.workspaces`，落盘走 `POST /api/workspaces/reorder`，失败整体回滚并提示。拖拽后 300ms 内的点击被抑制，避免松手误切工作区；行内重命名进行中禁止拖拽，避免重绘把输入框挤掉。
 - 每行右侧有独立铅笔按钮 `[data-workspace-inline-rename]`（与「切换」按钮同级，不嵌套 button），点击后该行切换成输入框：Enter、点确认按钮或失焦即保存，Esc 取消；保存走 `PATCH /api/workspaces/:id`，成功后立即更新切换器名称与下拉列表，失败保留原名并弹错误提示。重名、空名、保存中重复触发都不会发多余请求。
 - 菜单底部有“新建工作区”和“管理工作区”；「管理工作区」弹窗里的铅笔仍打开原来的重命名表单，两条入口共用同一后端接口。
 - 工作区下方有全宽“添加仓库到当前工作区”按钮。

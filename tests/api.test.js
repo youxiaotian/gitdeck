@@ -817,6 +817,97 @@ test("本地 API 能端到端管理真实 Git 仓库", async (context) => {
   );
   assert.equal(renamedWorkspace.workspace.name, "测试工作区-改名");
 
+  // 工作区拖拽排序：顺序落在 workspaces 数组本身，不能影响仓库归属与仓库排序。
+  const secondWorkspace = (
+    await callApi(baseUrl, token, "/api/workspaces", {
+      method: "POST",
+      body: { name: "第二工作区" }
+    })
+  ).workspace;
+  const bootstrapBeforeReorder = await callApi(
+    baseUrl,
+    token,
+    "/api/bootstrap"
+  );
+  const workspaceOrderBefore = bootstrapBeforeReorder.workspaces.map(
+    (item) => item.id
+  );
+  assert.deepEqual(workspaceOrderBefore, [
+    "workspace-default",
+    testWorkspace.id,
+    secondWorkspace.id
+  ]);
+  const repositoryBeforeReorder = bootstrapBeforeReorder.repositories.find(
+    (item) => item.id === repository.id
+  );
+
+  const reversedWorkspaceIds = [
+    secondWorkspace.id,
+    testWorkspace.id,
+    "workspace-default"
+  ];
+  const reorderedWorkspaces = await callApi(
+    baseUrl,
+    token,
+    "/api/workspaces/reorder",
+    { method: "POST", body: { ids: reversedWorkspaceIds } }
+  );
+  assert.deepEqual(
+    reorderedWorkspaces.workspaces.map((item) => item.id),
+    reversedWorkspaceIds
+  );
+  const bootstrapAfterReorder = await callApi(baseUrl, token, "/api/bootstrap");
+  assert.deepEqual(
+    bootstrapAfterReorder.workspaces.map((item) => item.id),
+    reversedWorkspaceIds,
+    "工作区顺序必须落盘"
+  );
+  const repositoryAfterReorder = bootstrapAfterReorder.repositories.find(
+    (item) => item.id === repository.id
+  );
+  assert.deepEqual(
+    repositoryAfterReorder.workspaceIds,
+    repositoryBeforeReorder.workspaceIds,
+    "工作区排序不能改动仓库归属"
+  );
+  assert.deepEqual(
+    repositoryAfterReorder.orders,
+    repositoryBeforeReorder.orders,
+    "工作区排序不能改动仓库排序"
+  );
+
+  // 不完整、重复或含未知 id 的顺序一律拒绝，且不改动已保存顺序。
+  for (const ids of [
+    [secondWorkspace.id, testWorkspace.id],
+    [secondWorkspace.id, secondWorkspace.id, "workspace-default"],
+    [...reversedWorkspaceIds.slice(1), "ws_missing"]
+  ]) {
+    await assert.rejects(
+      () =>
+        callApi(baseUrl, token, "/api/workspaces/reorder", {
+          method: "POST",
+          body: { ids }
+        }),
+      /工作区顺序与当前列表不匹配/
+    );
+  }
+  assert.deepEqual(
+    (await callApi(baseUrl, token, "/api/bootstrap")).workspaces.map(
+      (item) => item.id
+    ),
+    reversedWorkspaceIds,
+    "非法请求不能改动已保存的工作区顺序"
+  );
+
+  // 还原顺序并删掉临时工作区，后续用例仍以「默认工作区」为第一个工作区。
+  await callApi(baseUrl, token, "/api/workspaces/reorder", {
+    method: "POST",
+    body: { ids: workspaceOrderBefore }
+  });
+  await callApi(baseUrl, token, `/api/workspaces/${secondWorkspace.id}`, {
+    method: "DELETE"
+  });
+
   const movedRepository = await callApi(
     baseUrl,
     token,

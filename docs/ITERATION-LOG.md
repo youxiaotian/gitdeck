@@ -2,6 +2,14 @@
 
 本文件记录已经实现且用户可感知的迭代。新记录放在顶部；复杂功能可以在 `docs/features/` 下新增详细记录。
 
+## 2026-12-03 - 工作区下拉支持拖拽排序
+
+- 用户要求：「这个工作区，要允许我拖拽排序。」下拉列表里工作区只能按创建顺序排，常用的没法放到最上面。
+- 后端：`src/workspace.js` 新增 `reorderWorkspaces(ids)`，直接重排 `state.workspaces`（数组顺序就是显示顺序），`ids` 必须完整覆盖且不重复，否则 400 且不落盘；`POST /api/workspaces/reorder` 必须在 `/api/workspaces/:id` 正则之前分发，否则 `reorder` 会被当成工作区 id。
+- 前端：`workspacePickerRowHtml()` 给每行加 `.workspace-drag-handle`（`grip-vertical`）与 `data-workspace-drag`，整行 `draggable="true"`；行内切换按钮也标了 `draggable`，因为浏览器对内嵌 `<button>` 是否继承祖先拖拽不一致，只标行会让「按住名称起拖」在部分环境失效。判定沿用仓库列表的「上半插入前 / 下半插入后」，`moveWorkspaceOrder()` 先乐观重排再 `POST /api/workspaces/reorder`，失败整体回滚并 toast；拖拽后 300ms 内的点击被抑制，行内重命名进行中禁止拖拽。
+- 验证：`node --test` 全套通过（新增 `tests/workspace-reorder.test.js` 5 条：行渲染、前移/后移/末尾落点、未知 id 不发请求、服务端顺序覆盖与失败回滚、事件绑定与样式约束，全部从真实 `public/app.js` 抽取函数执行）；`tests/api.test.js` 增加工作区排序端到端用例（顺序落盘、仓库归属与 `orders` 不受影响、三种非法 ids 被拒且不改动已保存顺序）。CDP 隔离实例（临时服务 4399 + 沙盒数据目录 + 固定 `cdp-profile`）实测把 Cardbag 拖到首位：下拉即时变为 `Cardbag → 默认工作区 → 多平台 → OA`、`data/repositories.json` 同步落盘、下拉保持展开、当前工作区未变；松手后 60ms 点击被抑制、400ms 后点击正常切换。
+- 生效：`src/` 与 `public/` 都有改动，需重新运行 `.\start.cmd`。
+
 ## 2026-11-27 - 排序方向合并进「路径 / 状态」按钮
 
 - 用户反馈：「正序 / 倒序」单独占一个按钮太麻烦，箭头应该直接标在「路径 / 状态」按钮上，点按钮就切换。

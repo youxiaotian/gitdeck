@@ -564,10 +564,50 @@ body.is-resizing * {
 
 .workspace-dropdown-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 24px;
+  grid-template-columns: 11px minmax(0, 1fr) 24px;
   gap: 2px;
   align-items: center;
   border-radius: 4px;
+}
+
+/* 编辑态只是输入框 + 确认按钮，不渲染拖拽手柄。 */
+.workspace-dropdown-row.editing {
+  grid-template-columns: minmax(0, 1fr) 24px;
+}
+
+.workspace-dropdown-row[draggable="true"] {
+  cursor: grab;
+}
+
+.workspace-dropdown-row.dragging {
+  opacity: 0.45;
+}
+
+.workspace-dropdown-row.drag-over-before {
+  box-shadow: inset 0 2px 0 var(--green);
+}
+
+.workspace-dropdown-row.drag-over-after {
+  box-shadow: inset 0 -2px 0 var(--green);
+}
+
+.workspace-drag-handle {
+  display: grid;
+  align-self: stretch;
+  place-items: center;
+  color: #a4aaa5;
+  cursor: grab;
+  opacity: 0.7;
+}
+
+.workspace-dropdown-row:hover .workspace-drag-handle,
+.workspace-dropdown-row.dragging .workspace-drag-handle {
+  opacity: 1;
+}
+
+.workspace-drag-handle .icon {
+  width: 12px;
+  height: 12px;
 }
 
 .workspace-dropdown-row:hover {

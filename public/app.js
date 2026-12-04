@@ -67,6 +67,11 @@
     dragOverRepoId: "",
     dragOverPosition: "",
     suppressRepoClickUntil: 0,
+    // 工作区下拉的拖拽排序：与仓库列表完全独立的一套拖拽状态。
+    draggingWorkspaceId: "",
+    workspaceDragOverId: "",
+    workspaceDragOverPosition: "",
+    suppressWorkspaceClickUntil: 0,
     authReloading: false,
     pendingBranchDeletion: [],
     workspaceNameMode: "",
@@ -509,6 +514,22 @@
       }
       commitInlineWorkspaceRename(state.workspaceEditingId);
     });
+    elements.workspaceDropdownList.addEventListener(
+      "dragstart",
+      handleWorkspaceDragStart
+    );
+    elements.workspaceDropdownList.addEventListener(
+      "dragover",
+      handleWorkspaceDragOver
+    );
+    elements.workspaceDropdownList.addEventListener(
+      "drop",
+      handleWorkspaceDrop
+    );
+    elements.workspaceDropdownList.addEventListener(
+      "dragend",
+      clearWorkspaceDragState
+    );
     elements.branchSearch.addEventListener("input", (event) => {
       state.branchSearch = event.target.value.trim().toLowerCase();
       state.branchSelection.clear();
@@ -1225,12 +1246,23 @@
       `;
     }
     return `
-      <div class="${rowClass}" data-workspace-row="${workspace.id}">
+      <div
+        class="${rowClass}"
+        data-workspace-row="${workspace.id}"
+        data-workspace-drag="${workspace.id}"
+        draggable="true"
+      >
+        <span
+          class="workspace-drag-handle"
+          aria-hidden="true"
+          title="拖拽调整工作区顺序"
+        >${icon("grip-vertical")}</span>
         <button
           class="workspace-dropdown-item"
           type="button"
           role="menuitem"
           data-workspace-switch="${workspace.id}"
+          draggable="true"
         >
           ${active ? icon("check") : icon("layers")}
           <span class="workspace-dropdown-item-name">${label}</span>
@@ -1286,6 +1318,129 @@
       );
       input?.focus();
       input?.select();
+    }
+  }
+
+  // 工作区下拉的拖拽排序：顺序由 state.workspaces 的数组顺序承载，
+  // 与仓库排序（orders[workspaceId]）是两套独立数据。
+  function handleWorkspaceDragStart(event) {
+    // 行内重命名时禁止拖拽：拖拽会重绘列表并让输入框失焦，误触发改名保存。
+    if (state.workspaceEditingId) {
+      event.preventDefault();
+      return;
+    }
+    const row = event.target.closest("[data-workspace-drag]");
+    if (!row) {
+      return;
+    }
+    state.draggingWorkspaceId = row.dataset.workspaceDrag;
+    row.classList.add("dragging");
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", state.draggingWorkspaceId);
+    }
+  }
+
+  function handleWorkspaceDragOver(event) {
+    if (!state.draggingWorkspaceId) {
+      return;
+    }
+    const row = event.target.closest("[data-workspace-drag]");
+    clearWorkspaceDropMarkers();
+    if (!row || row.dataset.workspaceDrag === state.draggingWorkspaceId) {
+      state.workspaceDragOverId = "";
+      state.workspaceDragOverPosition = "";
+      return;
+    }
+    event.preventDefault();
+    const rect = row.getBoundingClientRect();
+    const position =
+      event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+    row.classList.add(`drag-over-${position}`);
+    state.workspaceDragOverId = row.dataset.workspaceDrag;
+    state.workspaceDragOverPosition = position;
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = "move";
+    }
+  }
+
+  function handleWorkspaceDrop(event) {
+    if (!state.draggingWorkspaceId) {
+      return;
+    }
+    event.preventDefault();
+    const sourceId = state.draggingWorkspaceId;
+    const targetId =
+      state.workspaceDragOverId ||
+      event.target.closest("[data-workspace-drag]")?.dataset.workspaceDrag ||
+      "";
+    const position = state.workspaceDragOverPosition || "after";
+    // 拖拽结束浏览器仍可能补一次 click，别让它把工作区切走。
+    state.suppressWorkspaceClickUntil = Date.now() + 300;
+    clearWorkspaceDragState();
+    moveWorkspaceOrder(sourceId, targetId, position);
+  }
+
+  function clearWorkspaceDropMarkers() {
+    elements.workspaceDropdownList
+      .querySelectorAll(".drag-over-before, .drag-over-after")
+      .forEach((item) =>
+        item.classList.remove("drag-over-before", "drag-over-after")
+      );
+  }
+
+  function clearWorkspaceDragState() {
+    state.draggingWorkspaceId = "";
+    state.workspaceDragOverId = "";
+    state.workspaceDragOverPosition = "";
+    elements.workspaceDropdownList
+      .querySelectorAll(".dragging, .drag-over-before, .drag-over-after")
+      .forEach((item) =>
+        item.classList.remove(
+          "dragging",
+          "drag-over-before",
+          "drag-over-after"
+        )
+      );
+  }
+
+  async function moveWorkspaceOrder(sourceId, targetId, position) {
+    const previous = state.workspaces.slice();
+    const workspaces = state.workspaces.slice();
+    const sourceIndex = workspaces.findIndex(
+      (workspace) => workspace.id === sourceId
+    );
+    if (sourceIndex < 0) {
+      return;
+    }
+    const [moved] = workspaces.splice(sourceIndex, 1);
+    let insertIndex = workspaces.length;
+    if (targetId) {
+      const targetIndex = workspaces.findIndex(
+        (workspace) => workspace.id === targetId
+      );
+      if (targetIndex >= 0) {
+        insertIndex = position === "after" ? targetIndex + 1 : targetIndex;
+      }
+    }
+    workspaces.splice(insertIndex, 0, moved);
+
+    // 先乐观重排再落盘：服务端失败时整体回滚，避免界面顺序与文件不一致。
+    state.workspaces = workspaces;
+    refreshWorkspacePicker();
+    try {
+      const result = await api("/api/workspaces/reorder", {
+        method: "POST",
+        body: { ids: workspaces.map((workspace) => workspace.id) }
+      });
+      if (Array.isArray(result?.workspaces) && result.workspaces.length) {
+        state.workspaces = result.workspaces;
+        refreshWorkspacePicker();
+      }
+    } catch (error) {
+      state.workspaces = previous;
+      refreshWorkspacePicker();
+      showToast("工作区排序保存失败", error.message, "error");
     }
   }
 
@@ -4788,6 +4943,10 @@
 
     const workspaceSwitch = event.target.closest("[data-workspace-switch]");
     if (workspaceSwitch) {
+      // 拖拽排序松手后浏览器可能补一次 click，此时不切换工作区，下拉保持打开。
+      if (Date.now() < state.suppressWorkspaceClickUntil) {
+        return;
+      }
       closeModal();
       setActiveWorkspace(workspaceSwitch.dataset.workspaceSwitch);
       return;

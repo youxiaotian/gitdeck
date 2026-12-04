@@ -6,7 +6,8 @@
 
 **用户行为**
 
-- 创建、重命名、删除和切换工作区。
+- 创建、重命名、删除、切换和拖拽排序工作区。
+- 工作区下拉里每行左侧有拖拽手柄（`.workspace-drag-handle`），按住行任意位置向上/下拖即可调整顺序；拖到目标行上半部分插入到它前面，下半部分插入到后面。顺序保存在 `workspaces` 数组本身，与仓库归属、仓库排序互不影响，重开应用仍生效。
 - 重命名有两个入口：工作区下拉里每行的铅笔直接行内改名（Enter / 失焦 / 确认按钮保存，Esc 取消），以及「管理工作区」弹窗里的重命名表单。
 - 工作区是左侧仓库列表的当前分组。
 - 一个仓库可以同时归属多个工作区（自由组合），每个工作区有独立的排序。
@@ -17,8 +18,8 @@
 **实现位置**
 
 - 存储：`RepositoryStore.loadState()`、`saveState()`、`workspaceId()`。
-- 服务端：`/api/workspaces`、`createWorkspace()`、`renameWorkspace()`、`deleteWorkspace()`。
-- 前端：`setActiveWorkspace()`、`renderWorkspacePicker()`、`workspacePickerRowHtml()`、`startInlineWorkspaceRename()` / `cancelInlineWorkspaceRename()` / `commitInlineWorkspaceRename()`、`openWorkspacesModal()`、`openWorkspaceNameModal()`。
+- 服务端：`/api/workspaces`、`createWorkspace()`、`renameWorkspace()`、`deleteWorkspace()`、`reorderWorkspaces()`（`/api/workspaces/reorder`）。
+- 前端：`setActiveWorkspace()`、`renderWorkspacePicker()`、`workspacePickerRowHtml()`、`startInlineWorkspaceRename()` / `cancelInlineWorkspaceRename()` / `commitInlineWorkspaceRename()`、`moveWorkspaceOrder()` / `handleWorkspaceDragStart()` / `handleWorkspaceDragOver()` / `handleWorkspaceDrop()`、`openWorkspacesModal()`、`openWorkspaceNameModal()`。
 - DOM：`#workspacePicker`、`#workspaceSwitcher`、`#workspaceDropdown`、`#workspaceDropdownList`；行内重命名用 `.workspace-dropdown-row` 上的 `[data-workspace-inline-rename]` / `[data-workspace-name-input]` / `[data-workspace-rename-confirm]`。
 
 ## 仓库接入

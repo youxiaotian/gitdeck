@@ -14,6 +14,7 @@
 | 进程级常量与单例 | `src/config.js` | `SESSION_TOKEN`、`STORE`、`HOST`、`DEFAULT_PORT` |
 | API 路由分发 | `src/routes.js` | `handleApi()` |
 | 工作区 CRUD | `src/workspace.js` | `createWorkspace()`、`renameWorkspace()`、`deleteWorkspace()` |
+| 工作区排序（下拉拖拽） | `src/workspace.js` | `reorderWorkspaces()`；`POST /api/workspaces/reorder`；顶层 `workspaces` 数组顺序即显示顺序 |
 | 仓库元数据增删/移动 | `src/workspace.js` | `addRepository()`、`removeRepository()`、`moveRepositoryToWorkspace()`、`removeRepositoriesFromWorkspace()` |
 | 仓库排序 | `src/workspace.js` | `reorderRepositories()`、`nextOrderInWorkspace()` |
 | 仓库 id 解析 | `src/workspace.js` | `getRepository()` |
@@ -68,6 +69,7 @@
 | 仓库列表与拖拽排序 | `renderRepoList()`、`handleRepoDragStart/Over/Drop()`、`moveRepositoryOrder()` |
 | 工作区下拉 | `renderWorkspacePicker()`、`workspacePickerRowHtml()`、`openWorkspaceDropdown()`、`closeWorkspaceDropdown()` |
 | 工作区行内重命名 | `startInlineWorkspaceRename()`、`cancelInlineWorkspaceRename()`、`commitInlineWorkspaceRename()`、`refreshWorkspacePicker()`；状态 `workspaceEditingId` / `workspaceRenameBusy` |
+| 工作区拖拽排序 | `handleWorkspaceDragStart/DragOver/Drop()`、`clearWorkspaceDropMarkers()`、`clearWorkspaceDragState()`、`moveWorkspaceOrder()`；状态 `draggingWorkspaceId` / `workspaceDragOverId` / `workspaceDragOverPosition` / `suppressWorkspaceClickUntil`；DOM `[data-workspace-drag]`（行）、`.workspace-drag-handle` |
 | 主面板/仓库视图 | `renderMain()`、`renderRepositoryView()` |
 | 变更文件树/平铺 | `renderChanges()`、`renderFileTree()`、`renderTreeNode()`、`renderFlatFileList()`、`updateFileViewToggle()`、`getVisibleEntries()` |
 | 文件列表排序 | `compareFileEntries()`（唯一比较入口，正序结果按方向取反）、`compareFileEntriesAscending()`、`fileStatusRank()`、`FILE_STATUS_SORT_RANK`、`updateFileSortButtons()`、`fileSortHint()`；状态 `fileSortMode` / `fileSortDirection`（`localStorage` 键 `gitdeck.fileSortMode` / `gitdeck.fileSortDirection`），DOM `[data-file-sort]` / `.file-sort-arrow`（点当前按钮翻转方向，无独立方向按钮） |
@@ -104,6 +106,7 @@
 | 常用目录测试 | `tests/favorite-directories.test.js` |
 | 常用目录移除确认层测试 | `tests/directory-confirm.test.js` |
 | 工作区行内重命名测试 | `tests/workspace-inline-rename.test.js` |
+| 工作区拖拽排序测试 | `tests/workspace-reorder.test.js` |
 | 提交详情接口测试 | `tests/commit-detail.test.js` |
 | 提交树点选与详情测试 | `tests/commit-selection.test.js` |
 | 提交文件并排对照测试 | `tests/commit-file-diff.test.js` |

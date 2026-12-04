@@ -142,6 +142,30 @@ async function renameWorkspace(workspaceId, inputName) {
   return workspace;
 }
 
+// 工作区顺序直接由 state.workspaces 的数组顺序承载（loadState 保留文件顺序），
+// 因此拖拽排序只需重排数组；仓库归属与各自 orders 不受影响。
+async function reorderWorkspaces(inputIds) {
+  if (!Array.isArray(inputIds) || !inputIds.length) {
+    throw httpError(400, "工作区顺序不能为空。");
+  }
+  const state = await STORE.loadState();
+  const currentIds = state.workspaces.map((workspace) => workspace.id);
+  const ids = inputIds.map(String);
+  if (
+    ids.length !== currentIds.length ||
+    new Set(ids).size !== currentIds.length ||
+    ids.some((id) => !currentIds.includes(id))
+  ) {
+    throw httpError(400, "工作区顺序与当前列表不匹配。");
+  }
+  const byId = new Map(
+    state.workspaces.map((workspace) => [workspace.id, workspace])
+  );
+  state.workspaces = ids.map((id) => byId.get(id));
+  await STORE.saveState(state);
+  return state.workspaces;
+}
+
 async function deleteWorkspace(workspaceId) {
   const state = await STORE.loadState();
   if (state.workspaces.length <= 1) {
@@ -355,6 +379,7 @@ module.exports = {
   resolveWorkspace,
   createWorkspace,
   renameWorkspace,
+  reorderWorkspaces,
   deleteWorkspace,
   moveRepositoryToWorkspace,
   removeRepositoriesFromWorkspace,
